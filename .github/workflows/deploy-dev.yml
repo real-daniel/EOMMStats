@@ -1,0 +1,87 @@
+name: Deploy EOMM dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment-role-arn:
+        description: GitHubDeployRoleArn output from the eomm-ci stack
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eomm-dev-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: us-east-2
+      AWS_PAGER: ''
+      STACK_NAME: eomm-dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Build and test
+        run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml clean verify
+      - name: Sign in to AWS with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@a7f813323b74cca5ad725a7438839cc3654d731d # v6
+        with:
+          role-to-assume: ${{ inputs.deployment-role-arn }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: eomm-dev-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Release Java Lambda code
+        shell: bash
+        run: |
+          set -euo pipefail
+          bucket=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+            --query "Stacks[0].Parameters[?ParameterKey=='AnalysisArtifactBucket'].ParameterValue | [0]" --output text)
+          test -n "$bucket" && test "$bucket" != None
+          artifact_key="analyses/${GITHUB_SHA}/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/backend.jar"
+          aws s3api put-object --bucket "$bucket" --key "$artifact_key" \
+            --body backend/target/eomm-backend-0.1.0-SNAPSHOT.jar >/dev/null
+
+          change_set="github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          aws cloudformation create-change-set --stack-name "$STACK_NAME" --change-set-name "$change_set" \
+            --change-set-type UPDATE --use-previous-template --capabilities CAPABILITY_IAM \
+            --parameters ParameterKey=AnalysisArtifactBucket,UsePreviousValue=true \
+            "ParameterKey=AnalysisArtifactKey,ParameterValue=$artifact_key" >/dev/null
+          if ! aws cloudformation wait change-set-create-complete --stack-name "$STACK_NAME" --change-set-name "$change_set"; then
+            aws cloudformation describe-change-set --stack-name "$STACK_NAME" --change-set-name "$change_set" \
+              --query '{Status:Status,Reason:StatusReason}' --output json
+            exit 1
+          fi
+          aws cloudformation describe-change-set --stack-name "$STACK_NAME" --change-set-name "$change_set" \
+            --query 'Changes[].ResourceChange' --output json \
+            | jq -e 'length == 1 and .[0].LogicalResourceId == "AnalysisFunction" and .[0].Action == "Modify" and .[0].Replacement == "False"' >/dev/null
+          aws cloudformation execute-change-set --stack-name "$STACK_NAME" --change-set-name "$change_set"
+          aws cloudformation wait stack-update-complete --stack-name "$STACK_NAME"
+      - name: Verify the deployed streak endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" \
+            --query "Stacks[0].Outputs[?OutputKey=='StreakAnalysisEndpoint'].OutputValue | [0]" --output text)
+          fixture='{"player":{"game":"DEADLOCK","playerId":"42"},"matches":[{"id":"1","startedAtEpochSeconds":1,"queueId":"ranked","outcome":"LOSS"},{"id":"2","startedAtEpochSeconds":2,"queueId":"ranked","outcome":"LOSS"},{"id":"3","startedAtEpochSeconds":3,"queueId":"ranked","outcome":"WIN"}]}'
+          unsigned=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' \
+            --header 'content-type: application/json' --data "$fixture" "$endpoint")
+          test "$unsigned" = 403
+          printf 'user = "%s:%s"\nheader = "x-amz-security-token: %s"\n' \
+            "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$AWS_SESSION_TOKEN" \
+            | curl --config - --aws-sigv4 "aws:amz:${AWS_REGION}:execute-api" --silent --show-error \
+                --fail-with-body --max-time 25 --header 'content-type: application/json' --data "$fixture" "$endpoint" \
+            | jq -e '.eligibleMatches == 1 and .wins == 1 and .winRate == 1 and .queues[0].afterTwoLosses.matchIds == ["3"]' >/dev/null

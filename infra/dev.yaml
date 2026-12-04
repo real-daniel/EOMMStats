@@ -1,6 +1,14 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: EOMM development foundation with private storage and an IAM-authenticated health endpoint.
 
+Parameters:
+  AnalysisArtifactBucket:
+    Type: String
+    Description: Private S3 bucket in the selected Region containing the Java build.
+  AnalysisArtifactKey:
+    Type: String
+    Description: Versioned deployment key for the Java backend JAR.
+
 Resources:
   MatchData:
     Type: AWS::S3::Bucket
@@ -127,6 +135,70 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DevApi}/$default/GET/health'
 
+  AnalysisLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-analysis'
+      RetentionInDays: 14
+
+  AnalysisRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: WriteAnalysisLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt AnalysisLogs.Arn
+
+  AnalysisFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-analysis'
+      Runtime: java21
+      Handler: com.eomm.backend.analyze.AnalysisApiHandler
+      Role: !GetAtt AnalysisRole.Arn
+      Timeout: 15
+      MemorySize: 512
+      Code:
+        S3Bucket: !Ref AnalysisArtifactBucket
+        S3Key: !Ref AnalysisArtifactKey
+
+  AnalysisIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref DevApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt AnalysisFunction.Arn
+      PayloadFormatVersion: '2.0'
+
+  AnalysisRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref DevApi
+      RouteKey: POST /analyses/{type}
+      AuthorizationType: AWS_IAM
+      Target: !Sub 'integrations/${AnalysisIntegration}'
+
+  AnalysisInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AnalysisFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DevApi}/$default/POST/analyses/*'
+
 Outputs:
   MatchDataBucket:
     Value: !Ref MatchData
@@ -134,3 +206,5 @@ Outputs:
     Value: !Sub '${DevApi.ApiEndpoint}/health'
   HealthLogGroup:
     Value: !Ref HealthLogs
+  StreakAnalysisEndpoint:
+    Value: !Sub '${DevApi.ApiEndpoint}/analyses/streak-outcomes'

@@ -33,7 +33,13 @@ With JDK 21 and Maven available, run from the repository root.
 mvn -f backend/pom.xml clean package
 ```
 
-The Maven build runs provider, analyzer, and HTTP adapter tests. The packaged JAR is `backend/target/eomm-backend-0.1.0-SNAPSHOT.jar`. The deployed CloudFormation stack currently serves the `/health` smoke test.
+The Maven build runs provider, analyzer, and HTTP adapter tests. The packaged JAR is `backend/target/eomm-backend-0.1.0-SNAPSHOT.jar`.
+
+## Development deployment
+
+The [`eomm-ci` template](../infra/github-deploy.yaml) defines a private artifact bucket and an AWS role that trusts GitHub Actions from this repository's `main` branch. The [`eomm-dev` template](../infra/dev.yaml) defines the IAM-authenticated `/health` and `/analyses/{type}` routes. Both stacks use `us-east-2`.
+
+After the stacks are bootstrapped, run **Deploy EOMM dev** from the repository's **Actions** tab on `main`. Supply the `GitHubDeployRoleArn` output from `eomm-ci`. The workflow builds the JAR, uploads it to a unique S3 key, reviews a CloudFormation code-only change set, and tests the deployed streak endpoint. Changes to the infrastructure template are applied separately with a CloudFormation change set.
 
 ## Analysis API
 

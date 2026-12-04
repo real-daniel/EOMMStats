@@ -93,6 +93,10 @@ Resources:
                   - lambda:GetFunctionConfiguration
                   - lambda:UpdateFunctionCode
                 Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:eomm-dev-analysis'
+              - Sid: ResolveAnalysisExecutionRole
+                Effect: Allow
+                Action: iam:GetRole
+                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/eomm-dev-AnalysisRole-*'
               - Sid: InvokeOnlyTheStreakSmokeTest
                 Effect: Allow
                 Action: execute-api:Invoke

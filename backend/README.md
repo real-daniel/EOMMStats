@@ -1,0 +1,54 @@
+# EOMM Java backend
+
+This Java 21 and Maven backend packages collection, normalization, and analysis entry points in one JAR.
+
+| Function | Input → output | Implementation scope |
+| --- | --- | --- |
+| `com.eomm.backend.collect.CollectMatchesHandler` | Collection request → `RawMatchHistory` | Fetch up to the requested number of match records for one player from the selected provider. Keep each record as a raw JSON string. |
+| `com.eomm.backend.normalize.NormalizeMatchesHandler` | `RawMatchHistory` → `MatchHistory` | Map the provider fields to match ID, start time in Unix seconds, queue ID, and player outcome. Deduplicate by match ID and order by oldest first. |
+| `com.eomm.backend.analyze.AnalyzeMatchesHandler` | `MatchHistory` → analysis result | Report win rates and contributing match IDs after two consecutive losses and after other histories in each queue. |
+| `com.eomm.backend.analyze.AnalysisApiHandler` | HTTP API event → HTTP API response | Route `POST /analyses/{type}` to the requested analyzer. |
+
+## Collect and normalize
+
+- **Deadlock** uses the numeric 32-bit Steam account ID as `playerId` and `null` for `platform`. Collection uses the [Deadlock API match-history endpoint](https://api.deadlock-api.com/docs/) and accepts its documented cached history fallback on HTTP 429. Cached history can be incomplete. `DEADLOCK_API_KEY` is optional and is sent as `X-API-KEY` when supplied.
+- **League of Legends** uses a Riot PUUID as `playerId` and a platform code such as `NA1` or `EUW1`. Collection maps that code to its regional [Match-V5](https://developer.riotgames.com/apis#match-v5) host and uses the `RIOT_API_KEY` environment variable for `X-Riot-Token`. Each collection makes one match-ID request and then one detail request per returned ID. The collector stops on a Riot HTTP 429 and observes `Retry-After` in that handler instance. If invoking across multiple workers, coordinate rate limiting with the caller or scheduler.
+- The collection limit is **1–20 records** per invocation. The collector uses a five-second timeout per HTTP request. Allow for up to 21 sequential requests when configuring a Lambda timeout for Riot collection. Provider credentials are runtime configuration and should be kept out of source control.
+- Normalization checks that each row belongs to the requested player, deduplicates identical normalized records by match ID, and sorts the results oldest first. Riot queue IDs are stringified and Deadlock groups by `game_mode:match_mode`. Only Deadlock outcomes `1` and `2` are scored as wins and losses. Riot records with the remake flag are classified as `OTHER`.
+
+Example collection event for Deadlock with a placeholder account ID:
+
+```json
+{
+  "player": {"game": "DEADLOCK", "playerId": "12345678", "platform": null},
+  "limit": 10
+}
+```
+
+## Build
+
+With JDK 21 and Maven available, run from the repository root.
+
+```powershell
+mvn -f backend/pom.xml clean package
+```
+
+The Maven build runs provider, analyzer, and HTTP adapter tests. The packaged JAR is `backend/target/eomm-backend-0.1.0-SNAPSHOT.jar`. The deployed CloudFormation stack currently serves the `/health` smoke test.
+
+## Analysis API
+
+The shared `AnalysisApiHandler` consumes API Gateway HTTP API payload format 2.0. Use `POST /analyses/{type}` with a JSON body and a `type` from the following table. The response is JSON. Invalid input receives HTTP `400` and an unknown analysis type receives HTTP `404`.
+
+| Type | Request body | Result |
+| --- | --- | --- |
+| `streak-outcomes` | The `MatchHistory` returned by normalization, with `player` and `matches`. | Per-queue win rates after two losses and after other histories, with counts and contributing match IDs. |
+| `return-timing` | `matches` with `id`, `startedAtEpochSeconds`, `endedAtEpochSeconds`, and `outcome`. `coverage` lists observation intervals with `startedAtEpochSeconds` and `endedAtEpochSeconds`. Supply the observed matches across queues for one player. | Separate eight-hour return rates after wins and losses, with eligible, returned, and censored counts and evidence IDs. A match is censored unless its complete eight-hour follow-up window is covered. |
+| `teammate-luck` | `lobbies` with `matchId`, `queueId`, the expected `teamSize`, and `teammates` and `opponents` arrays of `{ "wins": 3, "games": 5 }` records. Teammates exclude the focal player. Use prior, same-queue records that exclude the target match. | Per-lobby and per-queue gaps between the mean teammate and opponent historical win fractions, with counts and explicit reasons for skipping incomplete lobbies. |
+
+Return timing and teammate luck consume caller-supplied observations. The current importer emits normalized start times, queues, and outcomes for streak analysis. In the teammate comparison, each player contributes one historical win fraction regardless of how many prior games they have. A positive gap indicates that the observed teammates had a higher average historical win fraction than the observed opponents.
+
+## Streak outcome analysis
+
+`StreakOutcomeAnalyzer` treats each queue as its own sequence and skips `OTHER` results such as remakes. The first two scored matches in each queue establish history. For each later win or loss, the analyzer checks its two immediately preceding scored outcomes. Two losses put it in `afterTwoLosses`. Every other preceding pair puts it in `otherHistories`, the comparison group for that queue.
+
+Each group returns its match count, wins, contributing match IDs, and a win fraction from 0 to 1. Empty groups have a `null` win rate. The top-level figures combine the `afterTwoLosses` groups across all queues. Use the per-queue figures for comparisons, since queue mix can affect the combined rate. These statistics describe the observed history and do not identify the game's matchmaking policy.

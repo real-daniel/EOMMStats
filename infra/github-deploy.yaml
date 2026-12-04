@@ -97,6 +97,10 @@ Resources:
                 Effect: Allow
                 Action: iam:GetRole
                 Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/eomm-dev-AnalysisRole-*'
+              - Sid: ResolveDevApiEndpointOutput
+                Effect: Allow
+                Action: apigateway:GET
+                Resource: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${DevApiId}'
               - Sid: InvokeOnlyTheStreakSmokeTest
                 Effect: Allow
                 Action: execute-api:Invoke

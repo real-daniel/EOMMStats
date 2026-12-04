@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101619">
+  <title>Player lookup · EOMMStats</title>
+  <link rel="stylesheet" href="/lookup.css">
+  <script src="/lookup.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-content">
+      <a class="brand" href="/">EOMM<span>Stats</span></a>
+      <span class="game-label">Deadlock</span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="lookup" aria-labelledby="page-title">
+      <h1 id="page-title">Player lookup</h1>
+      <p class="intro">Explore recent Deadlock matches and compare what happened after two consecutive losses.</p>
+      <form id="lookup-form" class="surface lookup-form">
+        <label for="steam-id">Steam ID</label>
+        <div class="lookup-controls">
+          <input id="steam-id" name="steamId" type="text" placeholder="e.g. 76561198…" required
+                 maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="id-help">
+          <button type="submit">Look up player</button>
+        </div>
+        <p id="id-help" class="hint">Accepts a numeric account ID, a 17-digit SteamID64, or a [U:1:…] ID.</p>
+        <p id="lookup-status" class="lookup-status" role="status" hidden></p>
+        <p id="lookup-error" class="lookup-status error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section id="results" aria-labelledby="results-title" hidden>
+      <div class="section-heading">
+        <h2 id="results-title">Observed match history</h2>
+        <p id="sample-details" class="muted"></p>
+      </div>
+      <div id="queue-results" class="queue-results"></div>
+      <div class="surface history-panel">
+        <h3>Recent matches</h3>
+        <div class="table-wrap" tabindex="0" aria-label="Recent match table">
+          <table>
+            <thead><tr><th scope="col">Match</th><th scope="col">Played</th><th scope="col">Queue</th><th scope="col">Result</th><th scope="col">Comparison group</th></tr></thead>
+            <tbody id="match-rows"></tbody>
+          </table>
+        </div>
+      </div>
+      <p class="method muted">Each queue uses its own history. Unscored matches are skipped, and the first two scored matches in each queue establish the starting history.</p>
+    </section>
+    <footer class="muted">Match histories from the <a href="https://api.deadlock-api.com/docs/">Deadlock API</a> can have gaps.</footer>
+  </main>
+</body>
+</html>

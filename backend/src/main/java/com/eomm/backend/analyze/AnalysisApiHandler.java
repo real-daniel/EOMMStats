@@ -28,6 +28,15 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
     private final StreakOutcomesEndpoint streakOutcomes = new StreakOutcomesEndpoint();
     private final ReturnTimingEndpoint returnTiming = new ReturnTimingEndpoint();
     private final TeammateLuckEndpoint teammateLuck = new TeammateLuckEndpoint();
+    private final PlayerLookupEndpoint playerLookup;
+
+    public AnalysisApiHandler() {
+        this(new PlayerLookupEndpoint());
+    }
+
+    AnalysisApiHandler(PlayerLookupEndpoint playerLookup) {
+        this.playerLookup = playerLookup;
+    }
 
     @Override
     public void handleRequest(InputStream input, OutputStream output, Context context) throws IOException {
@@ -38,6 +47,8 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
             result = error(400, "Invalid analysis request JSON");
         } catch (IllegalArgumentException exception) {
             result = error(400, exception.getMessage());
+        } catch (PlayerLookupEndpoint.HistoryUnavailableException exception) {
+            result = error(502, exception.getMessage());
         }
         JSON.writeValue(output, result);
     }
@@ -55,6 +66,7 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
             case "streak-outcomes" -> response(200, streakOutcomes.analyze(readBody(event, MatchHistory.class)));
             case "return-timing" -> response(200, returnTiming.analyze(readBody(event, ReturnTimingEndpoint.Request.class)));
             case "teammate-luck" -> response(200, teammateLuck.analyze(readBody(event, TeammateLuckEndpoint.Request.class)));
+            case "player-lookup" -> response(200, playerLookup.lookup(readBody(event, PlayerLookupEndpoint.Request.class)));
             default -> error(404, "Unknown analysis type");
         };
     }

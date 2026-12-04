@@ -1,0 +1,110 @@
+package com.eomm.backend.web;
+
+import com.eomm.backend.analyze.AnalysisApiHandler;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.Executors;
+
+/** Loopback-only preview of the player lookup screen and its normal HTTP API handler. */
+public final class PlayerLookupApp {
+    private static final String LOOKUP_PATH = "/analyses/player-lookup";
+    private static final int MAX_REQUEST_BYTES = 4096;
+    private static final JsonMapper JSON = new JsonMapper();
+    private final AnalysisApiHandler api = new AnalysisApiHandler();
+
+    public static void main(String[] args) throws IOException {
+        int port = args.length == 0 ? 8080 : Integer.parseInt(args[0]);
+        var app = new PlayerLookupApp();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
+        server.createContext("/", app::handle);
+        server.setExecutor(Executors.newFixedThreadPool(4));
+        server.start();
+        System.out.printf("Player lookup running at http://127.0.0.1:%d/%n", server.getAddress().getPort());
+    }
+
+    private void handle(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            String path = exchange.getRequestURI().getPath();
+            if (LOOKUP_PATH.equals(path)) {
+                lookup(exchange);
+                return;
+            }
+            switch (path) {
+                case "/" -> serve(exchange, "index.html", "text/html; charset=utf-8");
+                case "/lookup.css" -> serve(exchange, "lookup.css", "text/css; charset=utf-8");
+                case "/lookup.js" -> serve(exchange, "lookup.js", "text/javascript; charset=utf-8");
+                default -> error(exchange, 404, "Page not found");
+            }
+        }
+    }
+
+    private void lookup(HttpExchange exchange) throws IOException {
+        if (!methodAllowed(exchange, "POST")) {
+            return;
+        }
+        String contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+        if (contentType == null || !"application/json".equals(contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT))) {
+            error(exchange, 415, "Send a JSON request body");
+            return;
+        }
+        byte[] body = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES + 1);
+        if (body.length > MAX_REQUEST_BYTES) {
+            error(exchange, 413, "Lookup request is too large");
+            return;
+        }
+        byte[] event = JSON.writeValueAsBytes(Map.of(
+                "version", "2.0", "pathParameters", Map.of("type", "player-lookup"),
+                "requestContext", Map.of("http", Map.of("method", "POST")),
+                "body", new String(body, StandardCharsets.UTF_8)));
+        var output = new ByteArrayOutputStream();
+        api.handleRequest(new ByteArrayInputStream(event), output, null);
+        JsonNode response = JSON.readTree(output.toByteArray());
+        send(exchange, response.path("statusCode").intValue(), "application/json; charset=utf-8",
+                response.path("body").asText().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void serve(HttpExchange exchange, String file, String type) throws IOException {
+        if (!methodAllowed(exchange, "GET")) {
+            return;
+        }
+        try (var resource = PlayerLookupApp.class.getResourceAsStream("/player-lookup/" + file)) {
+            if (resource == null) {
+                error(exchange, 404, "Resource not found");
+                return;
+            }
+            exchange.getResponseHeaders().set("Content-Security-Policy",
+                    "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+            send(exchange, 200, type, resource.readAllBytes());
+        }
+    }
+
+    private static boolean methodAllowed(HttpExchange exchange, String allowed) throws IOException {
+        if (allowed.equals(exchange.getRequestMethod())) {
+            return true;
+        }
+        exchange.getResponseHeaders().set("Allow", allowed);
+        error(exchange, 405, "Use " + allowed + " for this route");
+        return false;
+    }
+
+    private static void error(HttpExchange exchange, int status, String message) throws IOException {
+        send(exchange, status, "application/json; charset=utf-8", JSON.writeValueAsBytes(Map.of("error", message)));
+    }
+
+    private static void send(HttpExchange exchange, int status, String type, byte[] body) throws IOException {
+        exchange.getResponseHeaders().set("Content-Type", type);
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        exchange.sendResponseHeaders(status, body.length);
+        exchange.getResponseBody().write(body);
+    }
+}

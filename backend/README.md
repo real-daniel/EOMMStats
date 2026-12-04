@@ -48,10 +48,21 @@ The shared `AnalysisApiHandler` consumes API Gateway HTTP API payload format 2.0
 | Type | Request body | Result |
 | --- | --- | --- |
 | `streak-outcomes` | The `MatchHistory` returned by normalization, with `player` and `matches`. | Per-queue win rates after two losses and after other histories, with counts and contributing match IDs. |
+| `player-lookup` | `{ "steamId": "76561197960265770" }` with a SteamID64, numeric Steam account ID, or `[U:1:…]` ID. | Up to 20 recent observed Deadlock matches and their per-queue streak analysis. |
 | `return-timing` | `matches` with `id`, `startedAtEpochSeconds`, `endedAtEpochSeconds`, and `outcome`. `coverage` lists observation intervals with `startedAtEpochSeconds` and `endedAtEpochSeconds`. Supply the observed matches across queues for one player. | Separate eight-hour return rates after wins and losses, with eligible, returned, and censored counts and evidence IDs. A match is censored unless its complete eight-hour follow-up window is covered. |
 | `teammate-luck` | `lobbies` with `matchId`, `queueId`, the expected `teamSize`, and `teammates` and `opponents` arrays of `{ "wins": 3, "games": 5 }` records. Teammates exclude the focal player. Use prior, same-queue records that exclude the target match. | Per-lobby and per-queue gaps between the mean teammate and opponent historical win fractions, with counts and explicit reasons for skipping incomplete lobbies. |
 
 Return timing and teammate luck consume caller-supplied observations. The current importer emits normalized start times, queues, and outcomes for streak analysis. In the teammate comparison, each player contributes one historical win fraction regardless of how many prior games they have. A positive gap indicates that the observed teammates had a higher average historical win fraction than the observed opponents.
+
+## Open the player lookup locally
+
+Build the backend JAR, then run the following command from the repository root with JDK 21. The server binds to loopback and serves the page at `http://127.0.0.1:8080/`. Pass a port as the last argument if 8080 is already in use.
+
+```powershell
+java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.web.PlayerLookupApp
+```
+
+The page sends the Steam ID to the Java backend, which collects and normalizes available Deadlock matches before calculating streak outcomes. It shows an empty result when the provider has no history and a retry message when the provider is unavailable.
 
 ## Streak outcome analysis
 

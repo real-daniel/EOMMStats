@@ -65,9 +65,23 @@ jobs:
               --query '{Status:Status,Reason:StatusReason}' --output json
             exit 1
           fi
-          aws cloudformation describe-change-set --stack-name "$STACK_NAME" --change-set-name "$change_set" \
-            --query 'Changes[].ResourceChange' --output json \
-            | jq -e 'length == 1 and .[0].LogicalResourceId == "AnalysisFunction" and .[0].Action == "Modify" and .[0].Replacement == "False"' >/dev/null
+          changes=$(aws cloudformation describe-change-set --stack-name "$STACK_NAME" --change-set-name "$change_set" \
+            --query 'Changes[].ResourceChange' --output json)
+          # CloudFormation reevaluates the integration ARN when the function's code changes.
+          if ! jq -e '
+            any(.[]; .LogicalResourceId == "AnalysisFunction") and
+            all(.[];
+              .Action == "Modify" and .Replacement == "False" and (.Details | length) > 0 and
+              if .LogicalResourceId == "AnalysisFunction" then
+                all(.Details[]; .Target.Name == "Code")
+              elif .LogicalResourceId == "AnalysisIntegration" then
+                all(.Details[]; .Target.Name == "IntegrationUri" and .Evaluation == "Dynamic" and
+                  .ChangeSource == "ResourceAttribute" and .CausingEntity == "AnalysisFunction.Arn")
+              else false end)
+          ' <<<"$changes" >/dev/null; then
+            jq '[.[] | {LogicalResourceId, Action, Replacement, properties: [.Details[]?.Target.Name]}]' <<<"$changes"
+            exit 1
+          fi
           aws cloudformation execute-change-set --stack-name "$STACK_NAME" --change-set-name "$change_set"
           aws cloudformation wait stack-update-complete --stack-name "$STACK_NAME"
       - name: Verify the deployed streak endpoint

@@ -2,11 +2,6 @@ name: Deploy EOMM dev
 
 on:
   workflow_dispatch:
-    inputs:
-      deployment-role-arn:
-        description: GitHubDeployRoleArn output from the eomm-ci stack
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -41,7 +36,7 @@ jobs:
       - name: Sign in to AWS with GitHub OIDC
         uses: aws-actions/configure-aws-credentials@a7f813323b74cca5ad725a7438839cc3654d731d # v6
         with:
-          role-to-assume: ${{ inputs.deployment-role-arn }}
+          role-to-assume: ${{ vars.EOMM_DEV_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-session-name: eomm-dev-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Release Java Lambda code

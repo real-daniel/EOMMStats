@@ -39,7 +39,7 @@ The Maven build runs provider, analyzer, and HTTP adapter tests. The packaged JA
 
 The [`eomm-ci` template](../infra/github-deploy.yaml) defines a private artifact bucket and an AWS role that trusts GitHub Actions from this repository's `main` branch. The [`eomm-dev` template](../infra/dev.yaml) defines the IAM-authenticated `/health` and `/analyses/{type}` routes. Both stacks use `us-east-2`.
 
-After the stacks are bootstrapped, run **Deploy EOMM dev** from the repository's **Actions** tab on `main`. Supply the `GitHubDeployRoleArn` output from `eomm-ci`. The workflow builds the JAR, uploads it to a unique S3 key, reviews a CloudFormation code-only change set, and tests the deployed streak endpoint. Changes to the infrastructure template are applied separately with a CloudFormation change set.
+To release backend code, open the repository's **Actions** tab, select **Deploy EOMM dev**, and choose **Run workflow** on `main`. The workflow builds the JAR, uploads it to a unique S3 key, reviews a CloudFormation code-only change set, and tests the deployed streak endpoint. Its AWS role comes from the GitHub repository variable `EOMM_DEV_DEPLOY_ROLE_ARN`, which holds the `GitHubDeployRoleArn` output from `eomm-ci`. Changes to the infrastructure template are applied separately with a CloudFormation change set.
 
 ## Analysis API
 

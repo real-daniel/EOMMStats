@@ -1,0 +1,55 @@
+package com.eomm.backend.analyze;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.Map;
+
+/** Serves the development lookup page with a shared preview login. */
+final class PlayerLookupPreview {
+    private static final Map<String, String> CONTENT_TYPES = Map.of(
+            "index.html", "text/html; charset=utf-8",
+            "lookup.css", "text/css; charset=utf-8",
+            "lookup.js", "text/javascript; charset=utf-8");
+    private static final String CSP =
+            "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+    private final byte[] authDigest;
+
+    PlayerLookupPreview(String authDigest) {
+        this.authDigest = authDigest == null || authDigest.isBlank()
+                ? null : HexFormat.of().parseHex(authDigest);
+    }
+
+    boolean authorizes(String authorization) {
+        if (authDigest == null || !authorization.regionMatches(true, 0, "Basic ", 0, 6)) {
+            return false;
+        }
+        try {
+            byte[] actual = MessageDigest.getInstance("SHA-256")
+                    .digest(authorization.substring(6).getBytes(StandardCharsets.US_ASCII));
+            return MessageDigest.isEqual(authDigest, actual);
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
+    AnalysisApiHandler.Response serve(String path) throws IOException {
+        String filename = path.substring("/preview/".length());
+        String contentType = CONTENT_TYPES.get(filename);
+        if (contentType != null) {
+            try (var resource = PlayerLookupPreview.class.getResourceAsStream("/player-lookup/" + filename)) {
+                if (resource != null) {
+                    return new AnalysisApiHandler.Response(200, Map.of(
+                            "content-type", contentType, "cache-control", "no-store",
+                            "content-security-policy", CSP, "x-content-type-options", "nosniff"),
+                            new String(resource.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            }
+        }
+        return new AnalysisApiHandler.Response(404,
+                Map.of("content-type", "text/plain; charset=utf-8", "cache-control", "no-store"), "Page not found");
+    }
+}

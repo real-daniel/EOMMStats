@@ -29,13 +29,19 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
     private final ReturnTimingEndpoint returnTiming = new ReturnTimingEndpoint();
     private final TeammateLuckEndpoint teammateLuck = new TeammateLuckEndpoint();
     private final PlayerLookupEndpoint playerLookup;
+    private final PlayerLookupPreview preview;
 
     public AnalysisApiHandler() {
         this(new PlayerLookupEndpoint());
     }
 
     AnalysisApiHandler(PlayerLookupEndpoint playerLookup) {
+        this(playerLookup, System.getenv("LOOKUP_PREVIEW_AUTH_SHA256"));
+    }
+
+    AnalysisApiHandler(PlayerLookupEndpoint playerLookup, String previewAuthDigest) {
         this.playerLookup = playerLookup;
+        this.preview = new PlayerLookupPreview(previewAuthDigest);
     }
 
     @Override
@@ -47,7 +53,7 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
             result = error(400, "Invalid analysis request JSON");
         } catch (IllegalArgumentException exception) {
             result = error(400, exception.getMessage());
-        } catch (PlayerLookupEndpoint.HistoryUnavailableException exception) {
+        } catch (PlayerLookupEndpoint.HistoryUnavailableException | SteamProfileResolver.UnavailableException exception) {
             result = error(502, exception.getMessage());
         }
         JSON.writeValue(output, result);
@@ -57,7 +63,28 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
         if (event == null || !"2.0".equals(event.path("version").textValue())) {
             return error(400, "Expected an API Gateway HTTP API v2 event");
         }
-        if (!"POST".equals(event.path("requestContext").path("http").path("method").textValue())) {
+        String method = event.path("requestContext").path("http").path("method").asText("");
+        String path = event.path("rawPath").asText("");
+        if (path.startsWith("/preview/")) {
+            String authorization = event.path("headers").path("authorization").asText("");
+            if (!preview.authorizes(authorization)) {
+                return new Response(401, Map.of("content-type", "text/plain; charset=utf-8",
+                        "cache-control", "no-store", "www-authenticate", "Basic realm=\"EOMMStats preview\""),
+                        "Preview sign-in required");
+            }
+            if ("POST".equals(method) && "/preview/player-lookup".equals(path)) {
+                String contentType = event.path("headers").path("content-type").asText("");
+                if (!"application/json".equalsIgnoreCase(contentType.split(";", 2)[0].trim())) {
+                    return error(415, "Send a JSON request body");
+                }
+                if (event.path("body").asText("").length() > 4096) {
+                    return error(413, "Lookup request is too large");
+                }
+                return lookup(event);
+            }
+            return "GET".equals(method) ? preview.serve(path) : error(404, "Page not found");
+        }
+        if (!"POST".equals(method)) {
             return new Response(405, Map.of("content-type", "application/json", "cache-control", "no-store", "allow", "POST"),
                     JSON.writeValueAsString(Map.of("error", "Use POST for analysis requests")));
         }
@@ -66,9 +93,13 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
             case "streak-outcomes" -> response(200, streakOutcomes.analyze(readBody(event, MatchHistory.class)));
             case "return-timing" -> response(200, returnTiming.analyze(readBody(event, ReturnTimingEndpoint.Request.class)));
             case "teammate-luck" -> response(200, teammateLuck.analyze(readBody(event, TeammateLuckEndpoint.Request.class)));
-            case "player-lookup" -> response(200, playerLookup.lookup(readBody(event, PlayerLookupEndpoint.Request.class)));
+            case "player-lookup" -> lookup(event);
             default -> error(404, "Unknown analysis type");
         };
+    }
+
+    private Response lookup(JsonNode event) throws IOException {
+        return response(200, playerLookup.lookup(readBody(event, PlayerLookupEndpoint.Request.class)));
     }
 
     private static <T> T readBody(JsonNode event, Class<T> type) throws IOException {
@@ -97,5 +128,5 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
         return new Response(statusCode, JSON_HEADERS, JSON.writeValueAsString(body));
     }
 
-    private record Response(int statusCode, Map<String, String> headers, String body) {}
+    record Response(int statusCode, Map<String, String> headers, String body) {}
 }

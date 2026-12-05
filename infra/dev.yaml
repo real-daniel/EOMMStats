@@ -1,5 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: EOMM development foundation with private storage and an IAM-authenticated health endpoint.
+Description: EOMM development stack with private storage, IAM-authenticated APIs, and an optional password-protected lookup page.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
 
 Parameters:
   AnalysisArtifactBucket:
@@ -8,6 +12,15 @@ Parameters:
   AnalysisArtifactKey:
     Type: String
     Description: Versioned deployment key for the Java backend JAR.
+  LookupPreviewAuthSha256:
+    Type: String
+    Default: ''
+    NoEcho: true
+    AllowedPattern: '([0-9a-f]{64})?'
+    Description: SHA-256 hex digest of the preview Basic auth token. Leave empty to disable the preview.
+
+Conditions:
+  LookupPreviewEnabled: !Not [!Equals [!Ref LookupPreviewAuthSha256, '']]
 
 Resources:
   MatchData:
@@ -164,6 +177,10 @@ Resources:
 
   AnalysisFunction:
     Type: AWS::Lambda::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Runs Java analytics and serves the optional development lookup page.
+        must: The preview receives a credential digest only. Analysis routes continue to use IAM.
     Properties:
       FunctionName: !Sub '${AWS::StackName}-analysis'
       Runtime: java21
@@ -171,6 +188,9 @@ Resources:
       Role: !GetAtt AnalysisRole.Arn
       Timeout: 15
       MemorySize: 512
+      Environment:
+        Variables:
+          LOOKUP_PREVIEW_AUTH_SHA256: !Ref LookupPreviewAuthSha256
       Code:
         S3Bucket: !Ref AnalysisArtifactBucket
         S3Key: !Ref AnalysisArtifactKey
@@ -199,6 +219,58 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DevApi}/$default/POST/analyses/*'
 
+  LookupPreviewAssetsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: LookupPreviewEnabled
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Serves the browser page, stylesheet, and script from the analysis Lambda.
+        must: The Lambda checks the preview credential on every request.
+    Properties:
+      ApiId: !Ref DevApi
+      RouteKey: GET /preview/{asset}
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${AnalysisIntegration}'
+
+  LookupPreviewSubmitRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: LookupPreviewEnabled
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Gives the browser a same-origin endpoint limited to the player lookup.
+        must: The Lambda checks the credential and requires JSON before collecting matches.
+    Properties:
+      ApiId: !Ref DevApi
+      RouteKey: POST /preview/player-lookup
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${AnalysisIntegration}'
+
+  LookupPreviewAssetsPermission:
+    Type: AWS::Lambda::Permission
+    Condition: LookupPreviewEnabled
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Lets API Gateway load test page assets through Lambda.
+        must: Scope invocation to GET requests under the preview prefix.
+    Properties:
+      FunctionName: !Ref AnalysisFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DevApi}/$default/GET/preview/*'
+
+  LookupPreviewSubmitPermission:
+    Type: AWS::Lambda::Permission
+    Condition: LookupPreviewEnabled
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Lets API Gateway run a player lookup from the test page.
+        must: Scope invocation to the single preview lookup URL.
+    Properties:
+      FunctionName: !Ref AnalysisFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DevApi}/$default/POST/preview/player-lookup'
+
 Outputs:
   MatchDataBucket:
     Value: !Ref MatchData
@@ -208,3 +280,6 @@ Outputs:
     Value: !Ref HealthLogs
   StreakAnalysisEndpoint:
     Value: !Sub '${DevApi.ApiEndpoint}/analyses/streak-outcomes'
+  LookupPreviewUrl:
+    Condition: LookupPreviewEnabled
+    Value: !Sub '${DevApi.ApiEndpoint}/preview/index.html'

@@ -35,12 +35,12 @@ public final class PlayerLookupApp {
     private void handle(HttpExchange exchange) throws IOException {
         try (exchange) {
             String path = exchange.getRequestURI().getPath();
-            if (LOOKUP_PATH.equals(path)) {
+            if (LOOKUP_PATH.equals(path) || "/player-lookup".equals(path)) {
                 lookup(exchange);
                 return;
             }
             switch (path) {
-                case "/" -> serve(exchange, "index.html", "text/html; charset=utf-8");
+                case "/", "/index.html" -> serve(exchange, "index.html", "text/html; charset=utf-8");
                 case "/lookup.css" -> serve(exchange, "lookup.css", "text/css; charset=utf-8");
                 case "/lookup.js" -> serve(exchange, "lookup.js", "text/javascript; charset=utf-8");
                 default -> error(exchange, 404, "Page not found");

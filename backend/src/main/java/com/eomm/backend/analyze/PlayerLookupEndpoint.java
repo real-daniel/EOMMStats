@@ -15,18 +15,29 @@ public final class PlayerLookupEndpoint {
     private static final long MAX_STEAM_ACCOUNT_ID = 0xffff_ffffL;
     private static final long PUBLIC_INDIVIDUAL_STEAM_ID_BASE = 0x0110_0001_0000_0000L;
     private static final Pattern STEAM_ID_3 = Pattern.compile("\\[U:1:([0-9]{1,10})]");
+    private static final Pattern PROFILE_URL = Pattern.compile(
+            "(?i)(?:https?://)?steamcommunity\\.com/(id|profiles)/([a-z0-9_-]{1,64})/?(?:[?#].*)?");
+    private static final Pattern CUSTOM_NAME = Pattern.compile("[a-zA-Z0-9_-]{1,64}");
 
     private final Function<CollectMatchesHandler.Request, RawMatchHistory> collect;
+    private final Function<String, String> resolveCustomName;
     private final NormalizeMatchesHandler normalize = new NormalizeMatchesHandler();
     private final StreakOutcomesEndpoint streaks = new StreakOutcomesEndpoint();
 
     public PlayerLookupEndpoint() {
         CollectMatchesHandler collector = new CollectMatchesHandler();
         this.collect = request -> collector.handleRequest(request, null);
+        this.resolveCustomName = SteamProfileResolver::resolve;
     }
 
     PlayerLookupEndpoint(Function<CollectMatchesHandler.Request, RawMatchHistory> collect) {
+        this(collect, SteamProfileResolver::resolve);
+    }
+
+    PlayerLookupEndpoint(Function<CollectMatchesHandler.Request, RawMatchHistory> collect,
+                         Function<String, String> resolveCustomName) {
         this.collect = collect;
+        this.resolveCustomName = resolveCustomName;
     }
 
     public record Request(String steamId) {}
@@ -46,8 +57,29 @@ public final class PlayerLookupEndpoint {
         return new Result(history, streaks.analyze(history), MATCH_LIMIT);
     }
 
-    private static String accountId(String input) {
+    private String accountId(String input) {
         String id = input == null ? "" : input.strip();
+        if (id.length() > 256) {
+            throw invalidSteamId();
+        }
+        var profile = PROFILE_URL.matcher(id);
+        if (profile.matches()) {
+            String value = profile.group(2);
+            if ("id".equalsIgnoreCase(profile.group(1))) {
+                return numericAccountId(resolveCustomName.apply(value));
+            }
+            if (!value.matches("[0-9]{17}")) {
+                throw invalidSteamId();
+            }
+            return numericAccountId(value);
+        }
+        if (CUSTOM_NAME.matcher(id).matches() && !id.matches("[0-9]+")) {
+            return numericAccountId(resolveCustomName.apply(id));
+        }
+        return numericAccountId(id);
+    }
+
+    private static String numericAccountId(String id) {
         var steamId3 = STEAM_ID_3.matcher(id);
         if (steamId3.matches()) {
             id = steamId3.group(1);
@@ -59,9 +91,13 @@ public final class PlayerLookupEndpoint {
             accountId = Long.parseLong(id) - PUBLIC_INDIVIDUAL_STEAM_ID_BASE;
         }
         if (accountId < 1 || accountId > MAX_STEAM_ACCOUNT_ID) {
-            throw new IllegalArgumentException("Enter a valid Steam account ID, SteamID64, or [U:1:…] ID.");
+            throw invalidSteamId();
         }
         return Long.toString(accountId);
+    }
+
+    private static IllegalArgumentException invalidSteamId() {
+        return new IllegalArgumentException("Enter a Steam custom profile name, Steam profile URL, or valid numeric Steam ID.");
     }
 
     static final class HistoryUnavailableException extends RuntimeException {

@@ -22,7 +22,8 @@ class PlayerLookupEndpointTest {
     private static final JsonMapper JSON = new JsonMapper();
 
     @ParameterizedTest
-    @ValueSource(strings = {"42", " 00042 ", "76561197960265770", "[U:1:42]"})
+    @ValueSource(strings = {"42", " 00042 ", "76561197960265770", "[U:1:42]",
+            "https://steamcommunity.com/profiles/76561197960265770/?l=english"})
     void resolvesSteamIdsAndRunsExistingAnalysis(String steamId) {
         var endpoint = new PlayerLookupEndpoint(request -> {
             assertEquals("42", request.player().playerId());
@@ -48,10 +49,37 @@ class PlayerLookupEndpointTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"0", "4294967296", "[g:1:42]", "76561197960265728", "https://steamcommunity.com/id/example"})
+    @ValueSource(strings = {"0", "4294967296", "[g:1:42]", "76561197960265728",
+            "https://steamcommunity.com.evil.example/id/example", "https://steamcommunity.com/id/../example"})
     void rejectsUnsupportedIdsBeforeContactingTheProvider(String steamId) {
-        var endpoint = new PlayerLookupEndpoint(request -> { throw new AssertionError("Unexpected provider request"); });
+        var endpoint = new PlayerLookupEndpoint(
+                request -> { throw new AssertionError("Unexpected provider request"); },
+                name -> { throw new AssertionError("Unexpected Steam request"); });
         assertThrows(IllegalArgumentException.class, () -> endpoint.lookup(new PlayerLookupEndpoint.Request(steamId)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Sample-Player_1", "https://steamcommunity.com/id/Sample-Player_1/",
+            "steamcommunity.com/id/Sample-Player_1?l=english"})
+    void resolvesCustomNamesAndUrls(String input) {
+        var endpoint = new PlayerLookupEndpoint(request -> new RawMatchHistory(request.player(), List.of()), name -> {
+            assertEquals("Sample-Player_1", name);
+            return "76561197960265770";
+        });
+
+        var result = endpoint.lookup(new PlayerLookupEndpoint.Request(input));
+
+        assertEquals("42", result.history().player().playerId());
+    }
+
+    @Test
+    void readsTheProfileIdAndDistinguishesMissingProfilesFromUnavailableSteam() {
+        assertEquals("76561197960265770", SteamProfileResolver.readProfile(
+                "<profile><steamID64>76561197960265770</steamID64></profile>"));
+        assertThrows(IllegalArgumentException.class, () -> SteamProfileResolver.readProfile(
+                "<response><error><![CDATA[The specified profile could not be found.]]></error></response>"));
+        assertThrows(SteamProfileResolver.UnavailableException.class, () -> SteamProfileResolver.readProfile(
+                "<profile><summary><![CDATA[<steamID64>76561197960265770</steamID64>]]></summary></profile>"));
     }
 
     @Test
@@ -70,7 +98,7 @@ class PlayerLookupEndpointTest {
         var handler = new AnalysisApiHandler(new PlayerLookupEndpoint(request ->
                 { throw new IllegalStateException("Sensitive upstream detail"); }));
 
-        assertEquals(400, invoke(handler, "invalid").path("statusCode").intValue());
+        assertEquals(400, invoke(handler, "invalid!").path("statusCode").intValue());
         JsonNode response = invoke(handler, "42");
 
         assertEquals(502, response.path("statusCode").intValue());

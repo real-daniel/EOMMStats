@@ -11,6 +11,7 @@ const matchRows = document.querySelector('#match-rows');
 const sampleDetails = document.querySelector('#sample-details');
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const sampleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
 const queueNames = new Map([
   ['1:1', 'Standard'], ['1:4', 'Ranked'], ['4:1', 'Street Brawl'],
@@ -76,7 +77,10 @@ function showLookup({ history, streakOutcomes, matchLimit }) {
   });
   queueResults.replaceChildren(...cards);
   matchRows.replaceChildren(...rows);
-  sampleDetails.textContent = `Steam account ${history.player.playerId} · ${history.matches.length} of up to ${matchLimit} recent matches`;
+  const firstPlayed = new Date(history.matches[0].startedAtEpochSeconds * 1000);
+  const lastPlayed = new Date(history.matches.at(-1).startedAtEpochSeconds * 1000);
+  const sampleRange = sampleDate.formatRange(firstPlayed, lastPlayed);
+  sampleDetails.textContent = `Steam account ${history.player.playerId} · ${history.matches.length} of up to ${matchLimit} recent matches · ${sampleRange}`;
   results.hidden = false;
   message(status, `Loaded ${history.matches.length} matches. Results are below.`);
 }
@@ -88,7 +92,7 @@ form.addEventListener('submit', async (event) => {
   results.hidden = true;
   if (!steamId) {
     message(status, '');
-    message(error, 'Enter your Steam ID.');
+    message(error, 'Enter a Steam profile URL, custom name, or Steam ID.');
     input.focus();
     return;
   }
@@ -97,7 +101,7 @@ form.addEventListener('submit', async (event) => {
   button.textContent = 'Looking up…';
   message(status, 'Loading Deadlock match history…');
   try {
-    const response = await fetch('/analyses/player-lookup', {
+    const response = await fetch('player-lookup', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ steamId }),
     });
     const payload = await response.json();

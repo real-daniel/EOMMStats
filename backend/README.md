@@ -48,7 +48,7 @@ The shared `AnalysisApiHandler` consumes API Gateway HTTP API payload format 2.0
 | Type | Request body | Result |
 | --- | --- | --- |
 | `streak-outcomes` | The `MatchHistory` returned by normalization, with `player` and `matches`. | Per-queue win rates after two losses and after other histories, with counts and contributing match IDs. |
-| `player-lookup` | `{ "steamId": "76561197960265770" }` with a SteamID64, numeric Steam account ID, or `[U:1:…]` ID. | Up to 20 recent observed Deadlock matches and their per-queue streak analysis. |
+| `player-lookup` | `{ "steamId": "76561197960265770" }` with a SteamID64, numeric Steam account ID, `[U:1:…]` ID, Steam Community profile link, or custom profile name. | Up to 20 recent observed Deadlock matches and their per-queue streak analysis. |
 | `return-timing` | `matches` with `id`, `startedAtEpochSeconds`, `endedAtEpochSeconds`, and `outcome`. `coverage` lists observation intervals with `startedAtEpochSeconds` and `endedAtEpochSeconds`. Supply the observed matches across queues for one player. | Separate eight-hour return rates after wins and losses, with eligible, returned, and censored counts and evidence IDs. A match is censored unless its complete eight-hour follow-up window is covered. |
 | `teammate-luck` | `lobbies` with `matchId`, `queueId`, the expected `teamSize`, and `teammates` and `opponents` arrays of `{ "wins": 3, "games": 5 }` records. Teammates exclude the focal player. Use prior, same-queue records that exclude the target match. | Per-lobby and per-queue gaps between the mean teammate and opponent historical win fractions, with counts and explicit reasons for skipping incomplete lobbies. |
 
@@ -63,6 +63,12 @@ java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.web.Pla
 ```
 
 The page sends the Steam ID to the Java backend, which collects and normalizes available Deadlock matches before calculating streak outcomes. It shows an empty result when the provider has no history and a retry message when the provider is unavailable.
+
+## Open the AWS player lookup preview
+
+In the `eomm-dev` CloudFormation stack in Ohio (`us-east-2`), open the **LookupPreviewUrl** output. Sign in with the shared preview login, then submit a Steam ID. API Gateway serves the page and sends lookup requests to the Java Lambda.
+
+To enable or rotate preview access, supply `LookupPreviewAuthSha256` when updating the stack. Generate a random password with at least 32 bytes of entropy. For a username and password, Base64-encode the UTF-8 text `username:password`, then SHA-256 hash the Base64 text and pass the lowercase hex digest. Share the login privately and keep it out of source control. An empty parameter disables the preview.
 
 ## Streak outcome analysis
 

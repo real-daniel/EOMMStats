@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101619">
   <title>Player lookup · EOMMStats</title>
-  <link rel="stylesheet" href="/lookup.css">
-  <script src="/lookup.js" defer></script>
+  <link rel="stylesheet" href="lookup.css">
+  <script src="lookup.js" defer></script>
 </head>
 <body>
   <header class="site-header">
     <div class="shell header-content">
-      <a class="brand" href="/">EOMM<span>Stats</span></a>
+      <a class="brand" href="./index.html">EOMM<span>Stats</span></a>
       <span class="game-label">Deadlock</span>
     </div>
   </header>
@@ -21,13 +21,13 @@
       <h1 id="page-title">Player lookup</h1>
       <p class="intro">Explore recent Deadlock matches and compare what happened after two consecutive losses.</p>
       <form id="lookup-form" class="surface lookup-form">
-        <label for="steam-id">Steam ID</label>
+        <label for="steam-id">Steam profile or ID</label>
         <div class="lookup-controls">
-          <input id="steam-id" name="steamId" type="text" placeholder="e.g. 76561198…" required
-                 maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="id-help">
+          <input id="steam-id" name="steamId" type="text" placeholder="e.g. steamcommunity.com/id/yourname" required
+                 maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="id-help">
           <button type="submit">Look up player</button>
         </div>
-        <p id="id-help" class="hint">Accepts a numeric account ID, a 17-digit SteamID64, or a [U:1:…] ID.</p>
+        <p id="id-help" class="hint">Paste a Steam profile URL or enter the custom name after /id/. Numeric Steam IDs also work.</p>
         <p id="lookup-status" class="lookup-status" role="status" hidden></p>
         <p id="lookup-error" class="lookup-status error" role="alert" hidden></p>
       </form>

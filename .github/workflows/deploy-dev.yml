@@ -54,6 +54,7 @@ jobs:
           aws cloudformation create-change-set --stack-name "$STACK_NAME" --change-set-name "$change_set" \
             --change-set-type UPDATE --use-previous-template --capabilities CAPABILITY_IAM \
             --parameters ParameterKey=AnalysisArtifactBucket,UsePreviousValue=true \
+            ParameterKey=LookupPreviewAuthSha256,UsePreviousValue=true \
             "ParameterKey=AnalysisArtifactKey,ParameterValue=$artifact_key" >/dev/null
           if ! aws cloudformation wait change-set-create-complete --stack-name "$STACK_NAME" --change-set-name "$change_set"; then
             aws cloudformation describe-change-set --stack-name "$STACK_NAME" --change-set-name "$change_set" \

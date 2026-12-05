@@ -70,6 +70,16 @@ In the `eomm-dev` CloudFormation stack in Ohio (`us-east-2`), open the **LookupP
 
 To enable or rotate preview access, supply `LookupPreviewAuthSha256` when updating the stack. Generate a random password with at least 32 bytes of entropy. For a username and password, Base64-encode the UTF-8 text `username:password`, then SHA-256 hash the Base64 text and pass the lowercase hex digest. Share the login privately and keep it out of source control. An empty parameter disables the preview.
 
+## Collect a ranked Deadlock sample
+
+From the repository root, use the packaged JAR with two ISO-8601 UTC timestamps and a new output directory. The start is inclusive and the end is exclusive.
+
+```powershell
+java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.collect.DeadlockCohortCollector 2026-12-05T01:35:00Z 2026-12-05T01:37:00Z backend/target/ranked-sample
+```
+
+The collector writes `raw.json`, per-player `histories.json`, and a `manifest.json` with the source, window, counts, and exclusions. It deduplicates match IDs and excludes unscored matches and those without 12 distinct players and complete outcomes. A capped response requires a shorter window. The sample covers matches visible in the provider's metadata for that interval.
+
 ## Streak outcome analysis
 
 `StreakOutcomeAnalyzer` treats each queue as its own sequence and skips `OTHER` results such as remakes. The first two scored matches in each queue establish history. For each later win or loss, the analyzer checks its two immediately preceding scored outcomes. Two losses put it in `afterTwoLosses`. Every other preceding pair puts it in `otherHistories`, the comparison group for that queue.

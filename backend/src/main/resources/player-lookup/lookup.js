@@ -12,6 +12,8 @@ const sampleDetails = document.querySelector('#sample-details');
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const sampleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const number = new Intl.NumberFormat();
+const points = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 
 const queueNames = new Map([
   ['1:1', 'Standard'], ['1:4', 'Ranked'], ['4:1', 'Street Brawl'],
@@ -84,6 +86,43 @@ function showLookup({ history, streakOutcomes, matchLimit }) {
   results.hidden = false;
   message(status, `Loaded ${history.matches.length} matches. Results are below.`);
 }
+
+async function showBenchmark() {
+  try {
+    const response = await fetch('benchmark.json');
+    if (!response.ok) return;
+    const { sample, results: benchmark } = await response.json();
+    const dateRange = date.formatRange(new Date(sample.startInclusive), new Date(sample.endExclusive));
+    document.querySelector('#benchmark-sample').textContent =
+      `${dateRange} · ${number.format(sample.normalizedMatches)} ranked matches · ${number.format(sample.distinctPlayers)} players`;
+    const groups = [
+      ['After two losses', benchmark.afterTwoLosses, 'streak'],
+      ['Other histories', benchmark.otherHistories, 'comparison'],
+    ];
+    const cards = groups.map(([label, group, className]) => {
+      const card = element('div', undefined, 'surface queue-card');
+      card.append(rate(label, { ...group, matches: group.observations }, className));
+      card.append(element('p', `${number.format(group.players)} contributing players`, 'method muted'));
+      return card;
+    });
+    document.querySelector('#benchmark-rates').replaceChildren(...cards);
+    const interval = benchmark.playerResamplingInterval;
+    const gap = benchmark.winRateDifference;
+    let detail = 'The sample has too few eligible matches to compare both groups.';
+    if (gap !== null) {
+      detail = `Win-rate difference: ${points.format(gap * 100)} percentage points.`;
+      if (interval) {
+        detail += ` Player-resampling interval (95%): ${points.format(interval.lower * 100)} to ${points.format(interval.upper * 100)} points.`;
+      }
+    }
+    document.querySelector('#benchmark-difference').textContent = detail;
+    document.querySelector('#benchmark').hidden = false;
+  } catch {
+    // An unavailable benchmark should leave player lookup usable.
+  }
+}
+
+showBenchmark();
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();

@@ -38,6 +38,9 @@ final class PlayerLookupPreview {
 
     AnalysisApiHandler.Response serve(String path) throws IOException {
         String filename = path.substring("/preview/".length());
+        if ("benchmark.json".equals(filename)) {
+            return PublishedBenchmark.load();
+        }
         String contentType = CONTENT_TYPES.get(filename);
         if (contentType != null) {
             try (var resource = PlayerLookupPreview.class.getResourceAsStream("/player-lookup/" + filename)) {

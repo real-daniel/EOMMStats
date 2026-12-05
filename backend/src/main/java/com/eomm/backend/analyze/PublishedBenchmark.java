@@ -1,0 +1,59 @@
+package com.eomm.backend.analyze;
+
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Map;
+
+/** Reads the latest aggregate snapshot from the private match-data bucket. */
+final class PublishedBenchmark {
+    private static final String KEY = "cohorts/deadlock/ranked/latest/benchmark.json";
+    private static final int MAX_BYTES = 65_536;
+    private static final JsonMapper JSON = new JsonMapper();
+    private static final Map<String, String> HEADERS = Map.of(
+            "content-type", "application/json; charset=utf-8", "cache-control", "no-store",
+            "x-content-type-options", "nosniff");
+
+    private PublishedBenchmark() {}
+
+    static AnalysisApiHandler.Response load() {
+        String bucket = System.getenv("BENCHMARK_BUCKET");
+        if (bucket == null || bucket.isBlank()) {
+            return status(404, "{\"error\":\"Ranked benchmark is not published\"}");
+        }
+        try (var stream = Client.INSTANCE.getObject(request -> request.bucket(bucket).key(KEY))) {
+            byte[] object = stream.readNBytes(MAX_BYTES + 1);
+            if (object.length > MAX_BYTES) {
+                throw new IOException("Benchmark exceeds its size limit");
+            }
+            var data = JSON.readTree(object);
+            if (data == null || !data.path("sample").isObject() || !data.path("results").isObject()) {
+                throw new IOException("Invalid benchmark document");
+            }
+            return status(200, new String(object, StandardCharsets.UTF_8));
+        } catch (NoSuchKeyException exception) {
+            return status(404, "{\"error\":\"Ranked benchmark is not published\"}");
+        } catch (IOException | SdkException exception) {
+            System.err.println("Benchmark read failed: " + exception.getClass().getSimpleName());
+            return status(503, "{\"error\":\"Ranked benchmark is temporarily unavailable\"}");
+        }
+    }
+
+    private static AnalysisApiHandler.Response status(int code, String body) {
+        return new AnalysisApiHandler.Response(code, HEADERS, body);
+    }
+
+    private static final class Client {
+        private static final S3Client INSTANCE = S3Client.builder()
+                .httpClientBuilder(UrlConnectionHttpClient.builder()
+                        .connectionTimeout(Duration.ofSeconds(2)).socketTimeout(Duration.ofSeconds(3)))
+                .overrideConfiguration(config -> config.apiCallTimeout(Duration.ofSeconds(5)))
+                .build();
+    }
+}

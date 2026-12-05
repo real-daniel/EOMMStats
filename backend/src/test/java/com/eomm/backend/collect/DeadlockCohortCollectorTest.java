@@ -32,7 +32,7 @@ class DeadlockCohortCollectorTest {
         incomplete.withArray("players").remove(0);
         rows.add(incomplete);
 
-        var sample = DeadlockCohortCollector.normalize(WINDOW, rows, END);
+        var sample = DeadlockCohortCollector.normalizeRows(WINDOW, rows, END, 1);
 
         assertEquals(4, sample.manifest().returnedMatches());
         assertEquals(3, sample.manifest().uniqueMatches());
@@ -45,11 +45,18 @@ class DeadlockCohortCollectorTest {
     }
 
     @Test
-    void rejectsAResponseAtTheMatchCapBeforePublishing() {
+    void splitsCappedPagesWithoutKeepingTheTruncatedResponse() throws Exception {
         var rows = JSON.createArrayNode();
         for (int i = 0; i < 500; i++) {
             rows.addObject();
         }
-        assertThrows(IOException.class, () -> DeadlockCohortCollector.normalize(WINDOW, rows, END));
+        var pages = DeadlockCohortCollector.collectPages(WINDOW, (start, end) -> end - start == 60
+                ? rows : JSON.createArrayNode().add(start).add(end - 1));
+        assertEquals(3, pages.requests());
+        assertEquals(4, pages.rows().size());
+        assertEquals(START.getEpochSecond() + 29, pages.rows().get(1).asLong());
+        assertEquals(START.getEpochSecond() + 30, pages.rows().get(2).asLong());
+        var oneSecond = new DeadlockCohortCollector.Window(START, START.plusSeconds(1));
+        assertThrows(IOException.class, () -> DeadlockCohortCollector.collectPages(oneSecond, (start, end) -> rows));
     }
 }

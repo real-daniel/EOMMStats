@@ -156,6 +156,10 @@ Resources:
 
   AnalysisRole:
     Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Gives the analysis Lambda access to its logs and the displayed benchmark.
+        must: Benchmark access is read-only and limited to the latest aggregate object.
     Properties:
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -174,6 +178,13 @@ Resources:
                   - logs:CreateLogStream
                   - logs:PutLogEvents
                 Resource: !GetAtt AnalysisLogs.Arn
+        - PolicyName: ReadPublishedRankedBenchmark
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/latest/benchmark.json'
 
   AnalysisFunction:
     Type: AWS::Lambda::Function
@@ -191,6 +202,7 @@ Resources:
       Environment:
         Variables:
           LOOKUP_PREVIEW_AUTH_SHA256: !Ref LookupPreviewAuthSha256
+          BENCHMARK_BUCKET: !Ref MatchData
       Code:
         S3Bucket: !Ref AnalysisArtifactBucket
         S3Key: !Ref AnalysisArtifactKey

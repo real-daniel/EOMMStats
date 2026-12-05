@@ -43,7 +43,7 @@ button:disabled { opacity: 0.65; cursor: wait; }
 .hint, .lookup-status { margin-top: 0.65rem; font-size: 0.9rem; }
 .hint, .muted { color: var(--muted); }
 .error { color: var(--error); }
-#results { margin-top: 2.3rem; }
+#results, #benchmark { margin-top: 2.3rem; }
 .section-heading p { margin-top: 0.25rem; }
 .queue-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 0.8rem; margin-top: 0.9rem; }
 .queue-card { padding: 1rem 1.15rem; }

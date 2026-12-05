@@ -11,6 +11,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -21,10 +23,15 @@ public final class PlayerLookupApp {
     private static final int MAX_REQUEST_BYTES = 4096;
     private static final JsonMapper JSON = new JsonMapper();
     private final AnalysisApiHandler api = new AnalysisApiHandler();
+    private final Path benchmarkFile;
+
+    private PlayerLookupApp(Path benchmarkFile) {
+        this.benchmarkFile = benchmarkFile;
+    }
 
     public static void main(String[] args) throws IOException {
         int port = args.length == 0 ? 8080 : Integer.parseInt(args[0]);
-        var app = new PlayerLookupApp();
+        var app = new PlayerLookupApp(args.length < 2 ? null : Path.of(args[1]));
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         server.createContext("/", app::handle);
         server.setExecutor(Executors.newFixedThreadPool(4));
@@ -43,9 +50,21 @@ public final class PlayerLookupApp {
                 case "/", "/index.html" -> serve(exchange, "index.html", "text/html; charset=utf-8");
                 case "/lookup.css" -> serve(exchange, "lookup.css", "text/css; charset=utf-8");
                 case "/lookup.js" -> serve(exchange, "lookup.js", "text/javascript; charset=utf-8");
+                case "/benchmark.json" -> serveBenchmark(exchange);
                 default -> error(exchange, 404, "Page not found");
             }
         }
+    }
+
+    private void serveBenchmark(HttpExchange exchange) throws IOException {
+        if (!methodAllowed(exchange, "GET")) {
+            return;
+        }
+        if (benchmarkFile == null || !Files.isRegularFile(benchmarkFile)) {
+            error(exchange, 404, "Ranked benchmark is not available");
+            return;
+        }
+        send(exchange, 200, "application/json; charset=utf-8", Files.readAllBytes(benchmarkFile));
     }
 
     private void lookup(HttpExchange exchange) throws IOException {

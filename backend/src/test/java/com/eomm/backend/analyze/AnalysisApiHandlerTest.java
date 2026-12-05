@@ -59,6 +59,18 @@ class AnalysisApiHandlerTest {
         assertEquals(400, invoke("POST", "teammate-luck", "%%%", true).path("statusCode").intValue());
     }
 
+    @Test
+    void requiresPreviewAuthenticationBeforeReadingBenchmark() throws IOException {
+        byte[] event = JSON.writeValueAsBytes(Map.of(
+                "version", "2.0", "rawPath", "/preview/benchmark.json",
+                "requestContext", Map.of("http", Map.of("method", "GET"))));
+        var output = new ByteArrayOutputStream();
+        handler.handleRequest(new ByteArrayInputStream(event), output, null);
+        JsonNode response = JSON.readTree(output.toByteArray());
+        assertEquals(401, response.path("statusCode").intValue());
+        assertEquals("Basic realm=\"EOMMStats preview\"", response.path("headers").path("www-authenticate").asText());
+    }
+
     private JsonNode invoke(String method, String type, String body, boolean encoded) throws IOException {
         byte[] event = JSON.writeValueAsBytes(Map.of(
                 "version", "2.0", "pathParameters", Map.of("type", type),

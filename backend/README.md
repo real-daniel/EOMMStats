@@ -78,7 +78,17 @@ From the repository root, use the packaged JAR with two ISO-8601 UTC timestamps 
 java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.collect.DeadlockCohortCollector 2026-12-05T01:35:00Z 2026-12-05T01:37:00Z backend/target/ranked-sample
 ```
 
-The collector writes `raw.json`, per-player `histories.json`, and a `manifest.json` with the source, window, counts, and exclusions. It deduplicates match IDs and excludes unscored matches and those without 12 distinct players and complete outcomes. A capped response requires a shorter window. The sample covers matches visible in the provider's metadata for that interval.
+The collector accepts windows up to four hours. It requests consecutive ten-minute slices and subdivides any slice that reaches the provider's match cap. It saves the combined provider rows as `raw.json`, deduplicates match IDs, and writes per-player `histories.json`. Unscored matches and matches without 12 distinct players with complete outcomes are excluded. The `manifest.json` records the source, coverage window, requests, counts, and exclusions. It is written last.
+
+`benchmark.json` compares win rates after two observed ranked losses with the rate after other observed ranked histories. Each eligible player-match pair contributes one observation. The benchmark reports both denominators and player counts. When at least 20 players contribute to each group, it includes a 95% percentile interval from resampling whole player histories. That interval captures player-level variation within the sample. Shared matches and missing provider metadata can affect the results, so it does not establish population-wide uncertainty or a matchmaking effect.
+
+To show the sample in the local lookup preview, pass the generated file after the server port.
+
+```powershell
+java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.web.PlayerLookupApp 8080 backend/target/ranked-sample/benchmark.json
+```
+
+The hosted preview reads `cohorts/deadlock/ranked/latest/benchmark.json` from the private **MatchDataBucket** CloudFormation output. Archive completed runs under a unique prefix first, then upload the new aggregate to that latest key. The lookup page reads only the aggregate. It loads the latest published snapshot independently of player searches.
 
 ## Streak outcome analysis
 

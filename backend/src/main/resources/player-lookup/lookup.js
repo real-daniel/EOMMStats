@@ -14,13 +14,10 @@ const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle
 const sampleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const number = new Intl.NumberFormat();
 const points = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
-const refreshButton = document.querySelector('#refresh-sample');
-const refreshForm = document.querySelector('#refresh-form');
-const sampleHours = document.querySelector('#sample-hours');
-const sampleEnd = document.querySelector('#sample-end');
-const refreshStatus = document.querySelector('#refresh-status');
+const preset = document.querySelector('#sample-preset');
+const sampleUpdated = document.querySelector('#sample-updated');
 let refreshTimer;
-let displayedRefresh;
+let rollingReport;
 let activeView;
 
 const queueNames = new Map([
@@ -95,52 +92,40 @@ function showLookup({ history, streakOutcomes, matchLimit }) {
   message(status, `Loaded ${history.matches.length} matches. Results are below.`);
 }
 
-async function showBenchmark() {
-  try {
-    const response = await fetch('benchmark.json');
-    if (!response.ok) {
-      if (document.querySelector('#benchmark').hidden) {
-        document.querySelector('#benchmark-sample').textContent = 'No ranked snapshot is available yet.';
-      }
-      return;
+function renderBenchmark({ sample, results: benchmark, analyses }) {
+  const dateRange = date.formatRange(new Date(sample.startInclusive), new Date(sample.endExclusive));
+  document.querySelector('#benchmark-sample').textContent =
+    `${dateRange} · ${number.format(sample.normalizedMatches)} ranked matches · ${number.format(sample.distinctPlayers)} players`;
+  const groups = [
+    ['After two losses', benchmark.afterTwoLosses, 'streak'],
+    ['Other histories', benchmark.otherHistories, 'comparison'],
+  ];
+  const cards = groups.map(([label, group, className]) => {
+    const card = element('div', undefined, 'surface queue-card');
+    card.append(rate(label, { ...group, matches: group.observations }, className));
+    card.append(element('p', `${number.format(group.players)} contributing players`, 'method muted'));
+    return card;
+  });
+  document.querySelector('#benchmark-rates').replaceChildren(...cards);
+  const interval = benchmark.playerResamplingInterval;
+  const gap = benchmark.winRateDifference;
+  let detail = 'The sample has too few eligible matches to compare both groups.';
+  if (gap !== null) {
+    detail = `Win-rate difference: ${points.format(gap * 100)} percentage points.`;
+    if (interval) {
+      detail += ` Player-resampling interval (95%): ${points.format(interval.lower * 100)} to ${points.format(interval.upper * 100)} points.`;
     }
-    const { sample, results: benchmark, analyses } = await response.json();
-    const dateRange = date.formatRange(new Date(sample.startInclusive), new Date(sample.endExclusive));
-    document.querySelector('#benchmark-sample').textContent =
-      `${dateRange} · ${number.format(sample.normalizedMatches)} ranked matches · ${number.format(sample.distinctPlayers)} players`;
-    const groups = [
-      ['After two losses', benchmark.afterTwoLosses, 'streak'],
-      ['Other histories', benchmark.otherHistories, 'comparison'],
-    ];
-    const cards = groups.map(([label, group, className]) => {
-      const card = element('div', undefined, 'surface queue-card');
-      card.append(rate(label, { ...group, matches: group.observations }, className));
-      card.append(element('p', `${number.format(group.players)} contributing players`, 'method muted'));
-      return card;
-    });
-    document.querySelector('#benchmark-rates').replaceChildren(...cards);
-    const interval = benchmark.playerResamplingInterval;
-    const gap = benchmark.winRateDifference;
-    let detail = 'The sample has too few eligible matches to compare both groups.';
-    if (gap !== null) {
-      detail = `Win-rate difference: ${points.format(gap * 100)} percentage points.`;
-      if (interval) {
-        detail += ` Player-resampling interval (95%): ${points.format(interval.lower * 100)} to ${points.format(interval.upper * 100)} points.`;
-      }
-    }
-    document.querySelector('#benchmark-difference').textContent = detail;
-    document.querySelector('#benchmark').hidden = false;
-    if (benchmark.streakLengths?.length) {
-      renderRates('#streak-lengths', '#streak-length-rates', benchmark.streakLengths.map((group) => {
-        const label = group.priorLosses === 3 ? '3+ prior losses'
-          : `${group.priorLosses} prior ${group.priorLosses === 1 ? 'loss' : 'losses'}`;
-        return [label, group];
-      }));
-    }
-    showAdditionalAnalyses(analyses);
-  } catch {
-    // An unavailable benchmark should leave player lookup usable.
   }
+  document.querySelector('#benchmark-difference').textContent = detail;
+  document.querySelector('#benchmark').hidden = false;
+  if (benchmark.streakLengths?.length) {
+    renderRates('#streak-lengths', '#streak-length-rates', benchmark.streakLengths.map((group) => {
+      const label = group.priorLosses === 3 ? '3+ prior losses'
+        : `${group.priorLosses} prior ${group.priorLosses === 1 ? 'loss' : 'losses'}`;
+      return [label, group];
+    }));
+  }
+  showAdditionalAnalyses(analyses);
 }
 
 function renderRates(section, results, groups, action, detail) {
@@ -191,76 +176,54 @@ function selectView() {
   }
   clearTimeout(refreshTimer);
   if (view === 'analysis') {
-    showBenchmark();
-    updateRefresh(false);
+    getRollingReport();
   }
 }
 
-async function updateRefresh(settings) {
-  clearTimeout(refreshTimer);
-  refreshButton.disabled = true;
-  if (settings) message(refreshStatus, 'Requesting a new sample…');
-  try {
-    const options = settings
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) }
-      : {};
-    const response = await fetch('sample-refresh', options);
-    if (!response.ok) {
-      if (response.status === 404) {
-        message(refreshStatus, 'Sample refetch is available in the hosted preview.');
-        return;
-      }
-      if (response.status === 400) {
-        const body = await response.json();
-        message(refreshStatus, body.error ?? 'Check the sample settings.');
-        refreshButton.disabled = false;
-        refreshButton.textContent = 'Refetch sample';
-        return;
-      }
-      throw new Error('Refresh unavailable');
-    }
-    const { state, retryInSeconds, id, window: sampleWindow } = await response.json();
-    const running = state === 'queued' || state === 'running';
-    if (running) {
-      const timeRange = sampleWindow
-        ? ` (${date.formatRange(new Date(sampleWindow.startInclusive), new Date(sampleWindow.endExclusive))})`
-        : '';
-      const progress = state === 'queued' ? 'Refetch queued' : 'Collecting ranked matches';
-      message(refreshStatus, `${progress}${timeRange}. Showing the last published sample.`);
-    } else if (state === 'failed') {
-      message(refreshStatus, 'Refetch failed. The last published sample is still available.');
-    } else if (state === 'succeeded') {
-      message(refreshStatus, 'New ranked sample published.');
-      if (displayedRefresh !== id) {
-        await showBenchmark();
-        displayedRefresh = id;
-      }
-    } else {
-      message(refreshStatus, '');
-    }
-    refreshButton.disabled = running || retryInSeconds > 0;
-    refreshButton.textContent = running ? 'Refetching…' : 'Refetch sample';
-    if (!running && retryInSeconds > 0) {
-      refreshButton.textContent = `Refetch in ${Math.ceil(retryInSeconds / 60)} min`;
-    }
-    if (activeView === 'analysis' && (running || retryInSeconds > 0)) {
-      refreshTimer = setTimeout(() => updateRefresh(false), running ? 4000 : Math.min(60000, retryInSeconds * 1000));
-    }
-  } catch {
-    message(refreshStatus, 'Could not check the refetch. Trying again shortly.');
-    if (activeView === 'analysis') refreshTimer = setTimeout(() => updateRefresh(false), 6000);
+function renderSelectedPreset() {
+  const result = rollingReport?.snapshots[preset.value];
+  for (const id of ['benchmark', 'streak-lengths', 'win-streaks', 'session-position', 'next-match']) {
+    document.getElementById(id).hidden = true;
   }
-}
-
-refreshForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  const end = sampleEnd.value ? new Date(sampleEnd.value) : null;
-  if (end && (!Number.isFinite(end.getTime()) || end.getTime() > Date.now())) {
-    message(refreshStatus, 'Choose a sample end time that has already passed.');
+  if (!rollingReport) {
+    sampleUpdated.textContent = 'Waiting for the first ranked snapshot.';
     return;
   }
-  updateRefresh({ windowHours: Number(sampleHours.value), endAt: end?.toISOString() ?? null });
-});
+  const patch = rollingReport.patch;
+  sampleUpdated.textContent = preset.value === 'patch' && patch
+    ? `${patch.title} · ${date.format(new Date(patch.publishedAt))}`
+    : `Updated ${date.format(new Date(rollingReport.publishedAt))} · Refreshes hourly`;
+  if (result) {
+    renderBenchmark(result);
+    return;
+  }
+  const status = preset.value === 'patch' ? rollingReport.patchStatus : null;
+  document.querySelector('#benchmark-sample').textContent = status === 'waiting'
+    ? 'Waiting for post-patch matches to enter the sample.'
+    : status === 'outside-supported-window'
+      ? 'This patch is older than the 30-day collection window.'
+      : 'There are no published ranked matches for this window yet.';
+}
+
+async function getRollingReport() {
+  clearTimeout(refreshTimer);
+  try {
+    const response = await fetch('rolling-benchmarks.json');
+    if (!response.ok) throw new Error('Snapshot unavailable');
+    const report = await response.json();
+    if (report.publishedAt !== rollingReport?.publishedAt) {
+      rollingReport = report;
+      renderSelectedPreset();
+    }
+  } catch {
+    if (!rollingReport) renderSelectedPreset();
+  } finally {
+    if (activeView === 'analysis') refreshTimer = setTimeout(getRollingReport, 60000);
+  }
+}
+
+preset.addEventListener('change', renderSelectedPreset);
+
 window.addEventListener('hashchange', selectView);
 selectView();
 

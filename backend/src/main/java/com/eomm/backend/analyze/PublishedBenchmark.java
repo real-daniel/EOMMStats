@@ -24,17 +24,26 @@ final class PublishedBenchmark {
     private PublishedBenchmark() {}
 
     static AnalysisApiHandler.Response load() {
+        return load(KEY, false);
+    }
+
+    static AnalysisApiHandler.Response loadRolling() {
+        return load(PREFIX + "rolling/snapshots/latest.json", true);
+    }
+
+    private static AnalysisApiHandler.Response load(String key, boolean rolling) {
         String bucket = System.getenv("BENCHMARK_BUCKET");
         if (bucket == null || bucket.isBlank()) {
             return status(404, "{\"error\":\"Ranked benchmark is not published\"}");
         }
-        try (var stream = s3().getObject(request -> request.bucket(bucket).key(KEY))) {
+        try (var stream = s3().getObject(request -> request.bucket(bucket).key(key))) {
             byte[] object = stream.readNBytes(MAX_BYTES + 1);
             if (object.length > MAX_BYTES) {
                 throw new IOException("Benchmark exceeds its size limit");
             }
             var data = JSON.readTree(object);
-            if (data == null || !data.path("sample").isObject() || !data.path("results").isObject()) {
+            if (data == null || (rolling ? !data.path("snapshots").isObject()
+                    : !data.path("sample").isObject() || !data.path("results").isObject())) {
                 throw new IOException("Invalid benchmark document");
             }
             return status(200, new String(object, StandardCharsets.UTF_8));

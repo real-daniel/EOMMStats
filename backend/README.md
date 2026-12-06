@@ -82,15 +82,17 @@ The collector accepts windows up to four hours. It requests consecutive ten-minu
 
 `benchmark.json` compares win rates after two observed ranked losses with the rate after other observed ranked histories. Each eligible player-match pair contributes one observation. The benchmark reports both denominators and player counts. When at least 20 players contribute to each group, it includes a 95% percentile interval from resampling whole player histories. That interval captures player-level variation within the sample. Shared matches and missing provider metadata can affect the results, so it does not establish population-wide uncertainty or a matchmaking effect.
 
-To show the sample in the local lookup preview, pass the generated file after the server port.
+To show the rolling presets in the local lookup preview, download the published bundle and pass its path after the server port.
 
 ```powershell
-java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.web.PlayerLookupApp 8080 backend/target/ranked-sample/benchmark.json
+java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.web.PlayerLookupApp 8080 backend/target/rolling-benchmarks.json
 ```
 
-The hosted preview reads `cohorts/deadlock/ranked/latest/benchmark.json` from the private **MatchDataBucket** CloudFormation output. Archive completed runs under a unique prefix first, then upload the new aggregate to that latest key. The lookup page reads only the aggregate. It loads the latest published snapshot independently of player searches.
+The hosted preview reads `cohorts/deadlock/ranked/rolling/snapshots/latest.json` from the private **MatchDataBucket** CloudFormation output. The lookup page reads only the aggregate bundle and loads it independently of player searches.
 
-On the hosted **Analysis** tab, choose a ranked sample window of one to four hours and an optional end time in your local time zone. The default is a three-hour window ending about 90 minutes before the request. **Refetch sample** starts a background collection using the selected window. The existing benchmark remains visible until a complete sample has been archived and published. The refreshed snapshot also reports win rate separately for 0, 1, 2, or 3+ prior losses. Only one refresh can run at a time, and a ten-minute cooldown follows each completed attempt.
+The hosted **Analysis** tab offers **Last 12 hours**, **Last 24 hours**, **Last 7 days**, and **Since last patch**. The `Refresh rolling ranked analyses` GitHub Actions workflow runs once an hour and uses the most recent full UTC hour that ended at least 90 minutes ago. It saves compressed hourly match batches in private S3, then combines the batches by player before running the analyses. It replaces the four published snapshots together only after the run completes. The patch preset uses a published patch-note timestamp, includes minor updates, and supports up to 30 days without truncating an older patch window.
+
+The first rolling run backfills the missing hours; subsequent runs reuse the cached batches. A failed run leaves the previous published snapshot available and any completed hours can be reused. GitHub can disable schedules on inactive public repositories. The same workflow can be dispatched manually from the repository’s Actions tab.
 
 The aggregate also reports win rates by prior win streak and by match number within an observed ranked session. The session analysis treats a gap of at least 90 minutes between starts as a new session and excludes sessions that may have started before the sample. A third analysis compares how often another observed ranked match starts within 60 minutes after a win versus a loss. It counts only prior matches with the full follow-up window inside the sample. The timer starts at the previous match's start, so it includes time spent playing that match. None of these measures identify how the matchmaker made its decisions.
 

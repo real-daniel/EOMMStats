@@ -159,7 +159,7 @@ Resources:
     Metadata:
       com.aws.cloudformation.Context:
         why: Gives the analysis Lambda access to its logs and the displayed benchmark.
-        must: Benchmark access is read-only and limited to the latest aggregate object.
+        must: Benchmark access is read-only and limited to published aggregate objects.
     Properties:
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -184,7 +184,9 @@ Resources:
             Statement:
               - Effect: Allow
                 Action: s3:GetObject
-                Resource: !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/latest/benchmark.json'
+                Resource:
+                  - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/latest/benchmark.json'
+                  - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/rolling/snapshots/latest.json'
         - !If
           - LookupPreviewEnabled
           - PolicyName: RequestRankedSampleRefresh

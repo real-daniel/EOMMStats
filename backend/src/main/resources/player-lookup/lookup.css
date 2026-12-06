@@ -28,12 +28,8 @@ button, input, select { font: inherit; }
 .views a { color: var(--muted); padding: 1rem 0.25rem 0.8rem; text-decoration: none; border-bottom: 2px solid transparent; }
 .views a[aria-current] { color: var(--text); border-bottom-color: var(--accent); }
 .views a:hover { color: var(--text); }
-.refresh-form { margin-top: 1.2rem; padding: 1rem 1.15rem; }
-.refresh-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
-.refresh-controls label { display: grid; gap: 0.3rem; font-weight: 650; }
-.refresh-controls label span { display: inline; font-weight: 400; }
-.refresh-controls label:has(input) { display: block; flex: 1 1 14rem; }
-.refresh-controls label:has(input) input { display: block; width: 100%; margin-top: 0.3rem; }
+.preset-form { margin-top: 1.2rem; padding: 1rem 1.15rem; }
+.preset-form label { margin-right: 0.5rem; font-weight: 650; }
 .analysis-card { margin-top: 1.2rem; padding: clamp(1rem, 3vw, 1.5rem); }
 .lookup { padding-top: clamp(2rem, 7vw, 4.5rem); }
 h1, h2, h3, p { margin: 0; }

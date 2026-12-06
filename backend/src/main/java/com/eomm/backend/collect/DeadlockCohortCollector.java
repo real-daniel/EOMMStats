@@ -32,11 +32,11 @@ import java.util.TreeMap;
 
 /** Collects one explicit time window of provider-observed ranked Deadlock matches. */
 public final class DeadlockCohortCollector {
-    private static final String QUEUE = "1:4";
+    static final String QUEUE = "1:4";
     private static final int LIMIT = 500;
     private static final long PAGE_SECONDS = 600;
     private static final int TEAM_SIZE = 6;
-    private static final String SOURCE = "https://api.deadlock-api.com/v1/matches/metadata";
+    static final String SOURCE = "https://api.deadlock-api.com/v1/matches/metadata";
     private static final JsonMapper JSON = new JsonMapper();
     private static final DateTimeFormatter SOURCE_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss");
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -54,34 +54,50 @@ public final class DeadlockCohortCollector {
         }
         Pages pages = collectPages(window, DeadlockCohortCollector::fetch);
         Sample sample = normalizeRows(window, pages.rows(), Instant.now(), pages.requests());
-        var benchmark = new RankedStreakBenchmark().analyze(sample.histories());
-        var analyses = Map.of(
-                "winStreaks", new RankedWinStreakAnalysis().analyze(sample.histories()),
-                "sessionPosition", new RankedSessionAnalysis().analyze(sample.histories(), window.start().getEpochSecond()),
-                "nextRankedMatch", new RankedNextMatchAnalysis().analyze(sample.histories(), window.end().getEpochSecond()));
-
         Files.createDirectory(output);
         JSON.writeValue(output.resolve("raw.json").toFile(), pages.rows());
         JSON.writeValue(output.resolve("histories.json").toFile(), sample.histories());
         JSON.writerWithDefaultPrettyPrinter().writeValue(output.resolve("benchmark.json").toFile(),
-                Map.of("sample", sample.manifest(), "results", benchmark, "analyses", analyses));
+                benchmark(sample));
         JSON.writerWithDefaultPrettyPrinter().writeValue(output.resolve("manifest.json").toFile(), sample.manifest());
         System.out.printf("Collected %d unique matches and %d player histories. Wrote %s%n",
                 sample.manifest().uniqueMatches(), sample.histories().size(), output);
     }
 
+    static Map<String, Object> benchmark(Sample sample) {
+        var manifest = sample.manifest();
+        var histories = sample.histories();
+        return Map.of("sample", manifest, "results", new RankedStreakBenchmark().analyze(histories),
+                "analyses", Map.of(
+                        "winStreaks", new RankedWinStreakAnalysis().analyze(histories),
+                        "sessionPosition", new RankedSessionAnalysis().analyze(histories,
+                                Instant.parse(manifest.startInclusive()).getEpochSecond()),
+                        "nextRankedMatch", new RankedNextMatchAnalysis().analyze(histories,
+                                Instant.parse(manifest.endExclusive()).getEpochSecond())));
+    }
+
     private static JsonNode fetch(long start, long end) throws IOException, InterruptedException {
+        return fetch(start, end, LIMIT);
+    }
+
+    private static JsonNode fetch(long start, long end, int limit) throws IOException, InterruptedException {
         URI uri = URI.create(SOURCE
                 + "?game_mode=normal&match_mode=ranked&extra_player_columns=player_match_outcome"
                 + "&order_by=match_id&order_direction=asc"
-                + "&min_unix_timestamp=" + start + "&max_unix_timestamp=" + (end - 1) + "&limit=" + LIMIT);
+                + "&min_unix_timestamp=" + start + "&max_unix_timestamp=" + (end - 1) + "&limit=" + limit);
         var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(40)).GET().build();
         var response = HTTP.send(request, HttpResponse.BodyHandlers.ofByteArray());
         if (response.statusCode() != 200) {
-            String retryAfter = response.headers().firstValue("Retry-After").orElse("unspecified");
-            throw new IOException("Deadlock API returned HTTP " + response.statusCode() + ". Retry-After: " + retryAfter);
+            throw new ProviderException(response.statusCode(), response.headers().firstValue("Retry-After").orElse(""));
         }
         return JSON.readTree(response.body());
+    }
+
+    static Pages collectHour(long start, long end) throws IOException, InterruptedException {
+        var rows = JSON.createArrayNode();
+        int cap = 2500;
+        int requests = appendPage(rows, start, end, cap, (from, until) -> fetch(from, until, cap));
+        return new Pages(rows, requests);
     }
 
     static Pages collectPages(Window window, Fetcher fetcher) throws IOException, InterruptedException {
@@ -89,29 +105,47 @@ public final class DeadlockCohortCollector {
         int requests = 0;
         long end = window.end().getEpochSecond();
         for (long from = window.start().getEpochSecond(); from < end; from += PAGE_SECONDS) {
-            requests += appendPage(rows, from, Math.min(end, from + PAGE_SECONDS), fetcher);
+            requests += appendPage(rows, from, Math.min(end, from + PAGE_SECONDS), LIMIT, fetcher);
         }
         return new Pages(rows, requests);
     }
 
-    private static int appendPage(ArrayNode rows, long start, long end, Fetcher fetcher)
+    private static int appendPage(ArrayNode rows, long start, long end, int limit, Fetcher fetcher)
             throws IOException, InterruptedException {
-        JsonNode page = fetcher.fetch(start, end);
+        JsonNode page;
+        try {
+            page = fetcher.fetch(start, end);
+        } catch (ProviderException exception) {
+            if (exception.status == 504 && end - start > 1) {
+                return splitPage(rows, start, end, limit, fetcher);
+            }
+            throw exception;
+        }
         if (page == null || !page.isArray()) {
             throw new IOException("Deadlock API did not return a match list.");
         }
-        if (page.size() < LIMIT) {
+        if (page.size() < limit) {
             rows.addAll((ArrayNode) page);
             return 1;
         }
         if (end - start <= 1) {
             throw new IOException("Deadlock API capped a one-second window. The sample cannot be collected completely.");
         }
+        return splitPage(rows, start, end, limit, fetcher);
+    }
+
+    private static int splitPage(ArrayNode rows, long start, long end, int limit, Fetcher fetcher)
+            throws IOException, InterruptedException {
         long middle = start + (end - start) / 2;
-        return 1 + appendPage(rows, start, middle, fetcher) + appendPage(rows, middle, end, fetcher);
+        return 1 + appendPage(rows, start, middle, limit, fetcher) + appendPage(rows, middle, end, limit, fetcher);
     }
 
     static Sample normalizeRows(Window window, JsonNode rows, Instant collectedAt, int requests) throws IOException {
+        return normalizeRows(window, rows, collectedAt, requests, false);
+    }
+
+    static Sample normalizeRows(Window window, JsonNode rows, Instant collectedAt, int requests, boolean allowEmpty)
+            throws IOException {
         var unique = new TreeMap<Long, JsonNode>();
         for (JsonNode row : rows) {
             long id = row.path("match_id").asLong(-1);
@@ -130,7 +164,7 @@ public final class DeadlockCohortCollector {
         for (var entry : unique.entrySet()) {
             long id = entry.getKey();
             JsonNode row = entry.getValue();
-            long started = LocalDateTime.parse(row.path("start_time").asText(), SOURCE_TIME).toEpochSecond(ZoneOffset.UTC);
+            long started = startedAt(row);
             if (!"Normal".equals(row.path("game_mode").asText()) || !"Ranked".equals(row.path("match_mode").asText())
                     || started < window.start().getEpochSecond() || started >= window.end().getEpochSecond()) {
                 throw new IOException("Provider returned a match outside the requested cohort: " + id);
@@ -159,10 +193,13 @@ public final class DeadlockCohortCollector {
                 incomplete++;
                 continue;
             }
+            String matchId = Long.toString(id);
+            var win = new Match(matchId, started, QUEUE, Match.Outcome.WIN);
+            var loss = new Match(matchId, started, QUEUE, Match.Outcome.LOSS);
             players.forEach((accountId, outcome) -> playerMatches.computeIfAbsent(accountId, ignored -> new ArrayList<>())
-                    .add(new Match(Long.toString(id), started, QUEUE, outcome)));
+                    .add(outcome == Match.Outcome.WIN ? win : loss));
         }
-        if (playerMatches.isEmpty()) {
+        if (playerMatches.isEmpty() && !allowEmpty) {
             throw new IOException("No complete scored ranked matches were available.");
         }
 
@@ -175,6 +212,21 @@ public final class DeadlockCohortCollector {
                 unique.size() - unscored - incomplete, histories.size(),
                 "Matches visible in Deadlock API metadata for the requested window. Provider coverage can have gaps.");
         return new Sample(manifest, histories);
+    }
+
+    static long startedAt(JsonNode row) {
+        return LocalDateTime.parse(row.path("start_time").asText(), SOURCE_TIME).toEpochSecond(ZoneOffset.UTC);
+    }
+
+    static final class ProviderException extends IOException {
+        final int status;
+        final String retryAfter;
+
+        ProviderException(int status, String retryAfter) {
+            super("Deadlock API returned HTTP " + status + ". Retry-After: " + retryAfter);
+            this.status = status;
+            this.retryAfter = retryAfter;
+        }
     }
 
     record Window(Instant start, Instant end) {

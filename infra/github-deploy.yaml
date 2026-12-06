@@ -14,6 +14,10 @@ Parameters:
     Type: String
     Description: Existing eomm-dev HTTP API identifier.
     AllowedPattern: '[a-z0-9]+'
+  MatchDataBucket:
+    Type: String
+    Description: Existing private bucket for cached ranked hours and rolling snapshots.
+    AllowedPattern: 'eomm-dev-matchdata-[a-z0-9]+'
 
 Resources:
   Artifacts:
@@ -62,7 +66,7 @@ Resources:
     Metadata:
       com.aws.cloudformation.Context:
         why: Lets GitHub Actions release the shared Java artifact to the development Lambdas.
-        must: Code updates are limited to the two existing development functions. The role cannot change their configuration.
+        must: Code updates apply only to the development functions. Dataset writes are scoped to rolling ranked hours and snapshots.
     Properties:
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -94,6 +98,12 @@ Resources:
                   - cloudformation:CreateChangeSet
                   - cloudformation:ExecuteChangeSet
                 Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/eomm-dev/*'
+              - Sid: CacheAndPublishRankedHours
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::${MatchDataBucket}/cohorts/deadlock/ranked/rolling/hours/v1/*'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${MatchDataBucket}/cohorts/deadlock/ranked/rolling/snapshots/latest.json'
               - Sid: ReplaceOnlyAnalysisCode
                 Effect: Allow
                 Action:

@@ -29,7 +29,8 @@ public final class SampleRefreshWorker implements RequestStreamHandler {
                 || !version.job().retryAfter().isAfter(now)) {
             return;
         }
-        String lease = SampleRefresh.write(bucket, SampleRefresh.job(id, "running", now), version.etag());
+        var window = version.job().window() == null ? new SampleRefresh.Settings(null, null).resolve(now) : version.job().window();
+        String lease = SampleRefresh.write(bucket, SampleRefresh.job(id, "running", now, window), version.etag());
         if (lease == null) {
             return;
         }
@@ -38,10 +39,7 @@ public final class SampleRefreshWorker implements RequestStreamHandler {
         try {
             temp = Files.createTempDirectory("ranked-refresh-");
             Path sample = temp.resolve("sample");
-            long recent = now.minusSeconds(90 * 60).getEpochSecond();
-            Instant end = Instant.ofEpochSecond(recent - recent % 600);
-            Instant start = end.minusSeconds(3 * 60 * 60);
-            DeadlockCohortCollector.main(new String[]{start.toString(), end.toString(), sample.toString()});
+            DeadlockCohortCollector.main(new String[]{window.startInclusive(), window.endExclusive(), sample.toString()});
             var benchmark = JSON.readTree(sample.resolve("benchmark.json").toFile());
             if (benchmark.path("results").path("playerResamplingInterval").isNull()) {
                 throw new IOException("Too few players returned for a fresh benchmark");
@@ -60,7 +58,7 @@ public final class SampleRefreshWorker implements RequestStreamHandler {
                     + " " + exception.getMessage());
         } finally {
             try {
-                SampleRefresh.write(bucket, SampleRefresh.job(id, state, Instant.now()), lease);
+                SampleRefresh.write(bucket, SampleRefresh.job(id, state, Instant.now(), window), lease);
             } finally {
                 if (temp != null) {
                     Path sample = temp.resolve("sample");

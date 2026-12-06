@@ -84,11 +84,18 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
             }
             if ("/preview/sample-refresh".equals(path)) {
                 if ("GET".equals(method)) {
-                    return SampleRefresh.request(false);
+                    return SampleRefresh.request(null);
                 }
                 String contentType = event.path("headers").path("content-type").asText("");
-                if ("POST".equals(method) && "application/json".equalsIgnoreCase(contentType)) {
-                    return SampleRefresh.request(true);
+                if ("POST".equals(method) && "application/json".equalsIgnoreCase(contentType.split(";", 2)[0].trim())) {
+                    if (event.path("body").asText("").length() > 4096) {
+                        return error(413, "Refresh request is too large");
+                    }
+                    SampleRefresh.Settings settings = readBody(event, SampleRefresh.Settings.class);
+                    if (settings == null) {
+                        return error(400, "Send a JSON object with the sample settings");
+                    }
+                    return SampleRefresh.request(settings);
                 }
                 return error(415, "Send a JSON request body");
             }

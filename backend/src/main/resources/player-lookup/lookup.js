@@ -15,6 +15,9 @@ const sampleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const number = new Intl.NumberFormat();
 const points = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const refreshButton = document.querySelector('#refresh-sample');
+const refreshForm = document.querySelector('#refresh-form');
+const sampleHours = document.querySelector('#sample-hours');
+const sampleEnd = document.querySelector('#sample-end');
 const refreshStatus = document.querySelector('#refresh-status');
 let refreshTimer;
 let displayedRefresh;
@@ -193,13 +196,13 @@ function selectView() {
   }
 }
 
-async function updateRefresh(start) {
+async function updateRefresh(settings) {
   clearTimeout(refreshTimer);
   refreshButton.disabled = true;
-  if (start) message(refreshStatus, 'Requesting a new sample…');
+  if (settings) message(refreshStatus, 'Requesting a new sample…');
   try {
-    const options = start
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
+    const options = settings
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) }
       : {};
     const response = await fetch('sample-refresh', options);
     if (!response.ok) {
@@ -207,12 +210,23 @@ async function updateRefresh(start) {
         message(refreshStatus, 'Sample refetch is available in the hosted preview.');
         return;
       }
+      if (response.status === 400) {
+        const body = await response.json();
+        message(refreshStatus, body.error ?? 'Check the sample settings.');
+        refreshButton.disabled = false;
+        refreshButton.textContent = 'Refetch sample';
+        return;
+      }
       throw new Error('Refresh unavailable');
     }
-    const { state, retryInSeconds, id } = await response.json();
+    const { state, retryInSeconds, id, window: sampleWindow } = await response.json();
     const running = state === 'queued' || state === 'running';
     if (running) {
-      message(refreshStatus, state === 'queued' ? 'Refetch queued. Showing the last published sample.' : 'Collecting a new ranked sample. Showing the last published sample.');
+      const timeRange = sampleWindow
+        ? ` (${date.formatRange(new Date(sampleWindow.startInclusive), new Date(sampleWindow.endExclusive))})`
+        : '';
+      const progress = state === 'queued' ? 'Refetch queued' : 'Collecting ranked matches';
+      message(refreshStatus, `${progress}${timeRange}. Showing the last published sample.`);
     } else if (state === 'failed') {
       message(refreshStatus, 'Refetch failed. The last published sample is still available.');
     } else if (state === 'succeeded') {
@@ -238,7 +252,15 @@ async function updateRefresh(start) {
   }
 }
 
-refreshButton.addEventListener('click', () => updateRefresh(true));
+refreshForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const end = sampleEnd.value ? new Date(sampleEnd.value) : null;
+  if (end && (!Number.isFinite(end.getTime()) || end.getTime() > Date.now())) {
+    message(refreshStatus, 'Choose a sample end time that has already passed.');
+    return;
+  }
+  updateRefresh({ windowHours: Number(sampleHours.value), endAt: end?.toISOString() ?? null });
+});
 window.addEventListener('hashchange', selectView);
 selectView();
 

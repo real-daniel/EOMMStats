@@ -12,6 +12,7 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.Map;
 import java.util.UUID;
 
@@ -24,7 +25,9 @@ final class SampleRefresh {
 
     private SampleRefresh() {}
 
-    static AnalysisApiHandler.Response request(boolean start) throws IOException {
+    static AnalysisApiHandler.Response request(Settings settings) throws IOException {
+        Instant now = Instant.now();
+        Window window = settings == null ? null : settings.resolve(now);
         String function = System.getenv("SAMPLE_REFRESH_FUNCTION");
         String bucket = System.getenv("BENCHMARK_BUCKET");
         if (function == null || function.isBlank() || bucket == null || bucket.isBlank()) {
@@ -32,11 +35,10 @@ final class SampleRefresh {
         }
         try {
             Version current = read(bucket);
-            Instant now = Instant.now();
-            if (!start || current != null && current.job().retryAfter().isAfter(now)) {
+            if (window == null || current != null && current.job().retryAfter().isAfter(now)) {
                 return response(200, view(current == null ? null : current.job(), now));
             }
-            Job queued = job(UUID.randomUUID().toString(), "queued", now);
+            Job queued = job(UUID.randomUUID().toString(), "queued", now, window);
             String tag = write(bucket, queued, current == null ? null : current.etag());
             if (tag == null) {
                 Version winner = read(bucket);
@@ -46,7 +48,7 @@ final class SampleRefresh {
                 WorkerClient.INSTANCE.invoke(request -> request.functionName(function).invocationType(InvocationType.EVENT)
                         .payload(SdkBytes.fromUtf8String("{\"id\":\"" + queued.id() + "\"}")));
             } catch (SdkException exception) {
-                write(bucket, job(queued.id(), "failed", Instant.now()), tag);
+                write(bucket, job(queued.id(), "failed", Instant.now(), window), tag);
                 throw exception;
             }
             return response(202, view(queued, now));
@@ -87,8 +89,8 @@ final class SampleRefresh {
         }
     }
 
-    static Job job(String id, String state, Instant now) {
-        return new Job(id, state, now.plus(active(state) ? LEASE : COOLDOWN).getEpochSecond());
+    static Job job(String id, String state, Instant now, Window window) {
+        return new Job(id, state, now.plus(active(state) ? LEASE : COOLDOWN).getEpochSecond(), window);
     }
 
     static Map<String, Object> view(Job job, Instant now) {
@@ -97,7 +99,10 @@ final class SampleRefresh {
         }
         long retry = Math.max(0, job.retryAfterEpochSeconds() - now.getEpochSecond());
         String state = retry == 0 && active(job.state()) ? "failed" : job.state();
-        return Map.of("state", state, "retryInSeconds", retry, "id", job.id());
+        if (job.window() == null) {
+            return Map.of("state", state, "retryInSeconds", retry, "id", job.id());
+        }
+        return Map.of("state", state, "retryInSeconds", retry, "id", job.id(), "window", job.window());
     }
 
     private static boolean active(String state) {
@@ -111,9 +116,40 @@ final class SampleRefresh {
 
     record Version(Job job, String etag) {}
 
-    record Job(String id, String state, long retryAfterEpochSeconds) {
+    record Job(String id, String state, long retryAfterEpochSeconds, Window window) {
         Instant retryAfter() {
             return Instant.ofEpochSecond(retryAfterEpochSeconds);
+        }
+    }
+
+    record Window(String startInclusive, String endExclusive) {}
+
+    record Settings(Integer windowHours, String endAt) {
+        Window resolve(Instant now) {
+            int hours = windowHours == null ? 3 : windowHours;
+            if (hours < 1 || hours > 4) {
+                throw new IllegalArgumentException("Choose a sample window of 1 to 4 hours.");
+            }
+            Instant end;
+            if (endAt == null) {
+                long recent = now.minus(Duration.ofMinutes(90)).getEpochSecond();
+                end = Instant.ofEpochSecond(Math.floorDiv(recent, 600) * 600);
+            } else {
+                try {
+                    end = Instant.parse(endAt);
+                } catch (DateTimeParseException exception) {
+                    throw new IllegalArgumentException("Enter a valid sample end time.");
+                }
+                if (end.isAfter(now) || end.getNano() != 0) {
+                    throw new IllegalArgumentException("Choose a sample end time that has already passed.");
+                }
+            }
+            Duration duration = Duration.ofHours(hours);
+            if (end.isBefore(Instant.EPOCH.plus(duration))) {
+                throw new IllegalArgumentException("Choose a later sample end time.");
+            }
+            Instant start = end.minus(duration);
+            return new Window(start.toString(), end.toString());
         }
     }
 

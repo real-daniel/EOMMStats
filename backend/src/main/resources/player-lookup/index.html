@@ -58,13 +58,25 @@
     </div>
     <div id="analysis-view" hidden>
       <section class="lookup" aria-labelledby="analysis-title">
-        <div class="analysis-heading">
-          <div>
-            <h1 id="analysis-title">Analysis</h1>
-            <p id="benchmark-sample" class="intro"></p>
+        <h1 id="analysis-title">Analysis</h1>
+        <p id="benchmark-sample" class="intro"></p>
+        <form id="refresh-form" class="surface refresh-form" aria-label="Ranked sample settings">
+          <div class="refresh-controls">
+            <label for="sample-hours">Window length
+              <select id="sample-hours" name="windowHours">
+                <option value="1">1 hour</option>
+                <option value="2">2 hours</option>
+                <option value="3" selected>3 hours</option>
+                <option value="4">4 hours</option>
+              </select>
+            </label>
+            <label for="sample-end">End time <span class="muted">(optional)</span>
+              <input id="sample-end" name="endAt" type="datetime-local" aria-describedby="sample-end-help">
+            </label>
+            <button id="refresh-sample" type="submit" disabled>Refetch sample</button>
           </div>
-          <button id="refresh-sample" type="button" disabled>Refetch sample</button>
-        </div>
+          <p id="sample-end-help" class="hint">Uses your local time. Leave blank to end the sample about 90 minutes ago.</p>
+        </form>
         <p id="refresh-status" class="lookup-status muted" role="status" hidden></p>
       </section>
       <section id="benchmark" class="surface analysis-card" aria-labelledby="benchmark-title" hidden>

@@ -82,6 +82,16 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
                 }
                 return lookup(event);
             }
+            if ("/preview/sample-refresh".equals(path)) {
+                if ("GET".equals(method)) {
+                    return SampleRefresh.request(false);
+                }
+                String contentType = event.path("headers").path("content-type").asText("");
+                if ("POST".equals(method) && "application/json".equalsIgnoreCase(contentType)) {
+                    return SampleRefresh.request(true);
+                }
+                return error(415, "Send a JSON request body");
+            }
             return "GET".equals(method) ? preview.serve(path) : error(404, "Page not found");
         }
         if (!"POST".equals(method)) {

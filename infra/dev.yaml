@@ -185,6 +185,19 @@ Resources:
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/latest/benchmark.json'
+        - !If
+          - LookupPreviewEnabled
+          - PolicyName: RequestRankedSampleRefresh
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action: [s3:GetObject, s3:PutObject]
+                  Resource: !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/refresh.json'
+                - Effect: Allow
+                  Action: lambda:InvokeFunction
+                  Resource: !GetAtt SampleRefreshWorker.Arn
+          - !Ref AWS::NoValue
 
   AnalysisFunction:
     Type: AWS::Lambda::Function
@@ -203,6 +216,7 @@ Resources:
         Variables:
           LOOKUP_PREVIEW_AUTH_SHA256: !Ref LookupPreviewAuthSha256
           BENCHMARK_BUCKET: !Ref MatchData
+          SAMPLE_REFRESH_FUNCTION: !If [LookupPreviewEnabled, !Ref SampleRefreshWorker, '']
       Code:
         S3Bucket: !Ref AnalysisArtifactBucket
         S3Key: !Ref AnalysisArtifactKey
@@ -282,6 +296,109 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DevApi}/$default/POST/preview/player-lookup'
+
+  SampleRefreshRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Condition: LookupPreviewEnabled
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Accepts manual refetch requests from the signed-in analysis page.
+        must: The analysis Lambda checks the same preview login and permits one active refresh.
+    Properties:
+      ApiId: !Ref DevApi
+      RouteKey: POST /preview/sample-refresh
+      AuthorizationType: NONE
+      Target: !Sub 'integrations/${AnalysisIntegration}'
+
+  SampleRefreshInvokePermission:
+    Type: AWS::Lambda::Permission
+    Condition: LookupPreviewEnabled
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Routes refetch requests to the analysis Lambda.
+        must: Invoke permission applies only to the exact refetch endpoint.
+    Properties:
+      FunctionName: !Ref AnalysisFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${DevApi}/$default/POST/preview/sample-refresh'
+
+  SampleRefreshLogs:
+    Type: AWS::Logs::LogGroup
+    Condition: LookupPreviewEnabled
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Captures background collector diagnostics.
+        must: Retain only recent development logs.
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-sample-refresh'
+      RetentionInDays: 14
+
+  SampleRefreshRole:
+    Type: AWS::IAM::Role
+    Condition: LookupPreviewEnabled
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Lets the worker archive a ranked sample and publish the aggregate.
+        must: Object access remains scoped to ranked refresh status, archives, and the latest aggregate.
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CollectRankedSample
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt SampleRefreshLogs.Arn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/refresh.json'
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/refreshes/*'
+                  - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/latest/benchmark.json'
+
+  SampleRefreshWorker:
+    Type: AWS::Lambda::Function
+    Condition: LookupPreviewEnabled
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Collects ranked match metadata after the browser request returns.
+        must: Execution time stays below the refresh state lease.
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-sample-refresh'
+      Runtime: java21
+      Handler: com.eomm.backend.analyze.SampleRefreshWorker
+      Role: !GetAtt SampleRefreshRole.Arn
+      Timeout: 300
+      MemorySize: 1024
+      Environment:
+        Variables:
+          BENCHMARK_BUCKET: !Ref MatchData
+      Code:
+        S3Bucket: !Ref AnalysisArtifactBucket
+        S3Key: !Ref AnalysisArtifactKey
+
+  SampleRefreshAsync:
+    Type: AWS::Lambda::EventInvokeConfig
+    Condition: LookupPreviewEnabled
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Limits how long a manual request can remain queued.
+        must: Provider failures are reported through refresh status.
+    Properties:
+      FunctionName: !Ref SampleRefreshWorker
+      Qualifier: '$LATEST'
+      MaximumEventAgeInSeconds: 120
+      MaximumRetryAttempts: 0
 
 Outputs:
   MatchDataBucket:

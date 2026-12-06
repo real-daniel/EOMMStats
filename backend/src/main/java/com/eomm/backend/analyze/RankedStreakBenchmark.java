@@ -1,9 +1,11 @@
 package com.eomm.backend.analyze;
 
+import com.eomm.backend.model.Match;
 import com.eomm.backend.model.MatchHistory;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.SplittableRandom;
 
@@ -22,6 +24,8 @@ public final class RankedStreakBenchmark {
         long otherWins = 0;
         int streakPlayers = 0;
         int otherPlayers = 0;
+        long[] lengthMatches = new long[4];
+        long[] lengthWins = new long[4];
         for (MatchHistory history : histories) {
             for (var queue : analyzer.analyze(history.matches()).queues()) {
                 if (!"1:4".equals(queue.queueId())) {
@@ -32,6 +36,7 @@ public final class RankedStreakBenchmark {
                 if (streak.matches() + other.matches() == 0) {
                     continue;
                 }
+                tallyStreakLengths(history, lengthMatches, lengthWins);
                 eligible.add(new PlayerTally(streak.matches(), streak.wins(), other.matches(), other.wins()));
                 streakMatches += streak.matches();
                 streakWins += streak.wins();
@@ -51,7 +56,33 @@ public final class RankedStreakBenchmark {
                 ? null : afterTwoLosses.winRate() - otherHistories.winRate();
         Interval interval = Math.min(streakPlayers, otherPlayers) < MIN_PLAYERS_PER_GROUP
                 ? null : resamplePlayers(eligible);
-        return new Report(histories.size(), eligible.size(), afterTwoLosses, otherHistories, difference, interval);
+        var lengths = new ArrayList<StreakLength>();
+        for (int length = 0; length < lengthMatches.length; length++) {
+            long matches = lengthMatches[length];
+            long wins = lengthWins[length];
+            lengths.add(new StreakLength(length, matches, wins, matches == 0 ? null : (double) wins / matches));
+        }
+        return new Report(histories.size(), eligible.size(), afterTwoLosses, otherHistories, difference, interval, lengths);
+    }
+
+    private static void tallyStreakLengths(MatchHistory history, long[] observations, long[] wins) {
+        int losses = 0;
+        int previous = 0;
+        var matches = history.matches().stream()
+                .filter(match -> "1:4".equals(match.queueId()) && match.outcome() != Match.Outcome.OTHER)
+                .sorted(Comparator.comparingLong(Match::startedAtEpochSeconds).thenComparing(Match::id)).toList();
+        for (Match match : matches) {
+            boolean won = match.outcome() == Match.Outcome.WIN;
+            if (previous >= 2) {
+                int group = Math.min(losses, 3);
+                observations[group]++;
+                if (won) {
+                    wins[group]++;
+                }
+            }
+            losses = won ? 0 : losses + 1;
+            previous++;
+        }
     }
 
     private static Interval resamplePlayers(List<PlayerTally> players) {
@@ -87,8 +118,11 @@ public final class RankedStreakBenchmark {
 
     public record Interval(double level, double lower, double upper, int draws) {}
 
+    public record StreakLength(int priorLosses, long observations, long wins, Double winRate) {}
+
     public record Report(int playersObserved, int playersWithEligibleMatches, Group afterTwoLosses,
-                         Group otherHistories, Double winRateDifference, Interval playerResamplingInterval) {}
+                         Group otherHistories, Double winRateDifference, Interval playerResamplingInterval,
+                         List<StreakLength> streakLengths) {}
 
     private record PlayerTally(int streakMatches, int streakWins, int otherMatches, int otherWins) {}
 }

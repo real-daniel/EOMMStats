@@ -71,6 +71,17 @@ class AnalysisApiHandlerTest {
         assertEquals("Basic realm=\"EOMMStats preview\"", response.path("headers").path("www-authenticate").asText());
     }
 
+    @Test
+    void requiresPreviewAuthenticationBeforeStartingRefresh() throws IOException {
+        byte[] event = JSON.writeValueAsBytes(Map.of(
+                "version", "2.0", "rawPath", "/preview/sample-refresh", "body", "{}",
+                "headers", Map.of("content-type", "application/json"),
+                "requestContext", Map.of("http", Map.of("method", "POST"))));
+        var output = new ByteArrayOutputStream();
+        handler.handleRequest(new ByteArrayInputStream(event), output, null);
+        assertEquals(401, JSON.readTree(output.toByteArray()).path("statusCode").intValue());
+    }
+
     private JsonNode invoke(String method, String type, String body, boolean encoded) throws IOException {
         byte[] event = JSON.writeValueAsBytes(Map.of(
                 "version", "2.0", "pathParameters", Map.of("type", type),

@@ -24,6 +24,8 @@ class RankedStreakBenchmarkTest {
         assertEquals(new RankedStreakBenchmark.Group(20, 20, 20, 1.0), report.afterTwoLosses());
         assertEquals(new RankedStreakBenchmark.Group(20, 0, 20, 0.0), report.otherHistories());
         assertEquals(1.0, report.winRateDifference());
+        assertEquals(new RankedStreakBenchmark.StreakLength(0, 20, 0, 0.0), report.streakLengths().getFirst());
+        assertEquals(new RankedStreakBenchmark.StreakLength(2, 20, 20, 1.0), report.streakLengths().get(2));
         assertNotNull(report.playerResamplingInterval());
         assertEquals(1.0, report.playerResamplingInterval().lower());
         assertEquals(1.0, report.playerResamplingInterval().upper());

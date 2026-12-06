@@ -68,7 +68,7 @@ jobs:
             any(.[]; .LogicalResourceId == "AnalysisFunction") and
             all(.[];
               .Action == "Modify" and .Replacement == "False" and (.Details | length) > 0 and
-              if .LogicalResourceId == "AnalysisFunction" then
+              if .LogicalResourceId == "AnalysisFunction" or .LogicalResourceId == "SampleRefreshWorker" then
                 all(.Details[]; .Target.Name == "Code")
               elif .LogicalResourceId == "AnalysisIntegration" then
                 all(.Details[]; .Target.Name == "IntegrationUri" and .Evaluation == "Dynamic" and

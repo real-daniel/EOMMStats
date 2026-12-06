@@ -1,6 +1,10 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Private Java deployment artifacts and GitHub Actions federation for EOMM development releases.
 
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
 Parameters:
   GitHubSubject:
     Type: String
@@ -55,6 +59,10 @@ Resources:
 
   GitHubDeployRole:
     Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Lets GitHub Actions release the shared Java artifact to the development Lambdas.
+        must: Code updates are limited to the two existing development functions. The role cannot change their configuration.
     Properties:
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -92,11 +100,15 @@ Resources:
                   - lambda:GetFunction
                   - lambda:GetFunctionConfiguration
                   - lambda:UpdateFunctionCode
-                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:eomm-dev-analysis'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:eomm-dev-analysis'
+                  - !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:eomm-dev-sample-refresh'
               - Sid: ResolveAnalysisExecutionRole
                 Effect: Allow
                 Action: iam:GetRole
-                Resource: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/eomm-dev-AnalysisRole-*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/eomm-dev-AnalysisRole-*'
+                  - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:role/eomm-dev-SampleRefreshRole-*'
               - Sid: ResolveDevApiEndpointOutput
                 Effect: Allow
                 Action: apigateway:GET

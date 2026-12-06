@@ -24,6 +24,12 @@ button, input { font: inherit; }
 .brand { color: var(--text); font-weight: 750; letter-spacing: -0.035em; text-decoration: none; }
 .brand span { color: var(--accent); }
 .game-label { font-size: 0.875rem; color: var(--muted); }
+.views { display: flex; gap: 1rem; border-bottom: 1px solid var(--border); }
+.views a { color: var(--muted); padding: 1rem 0.25rem 0.8rem; text-decoration: none; border-bottom: 2px solid transparent; }
+.views a[aria-current] { color: var(--text); border-bottom-color: var(--accent); }
+.views a:hover { color: var(--text); }
+.analysis-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+.analysis-card { margin-top: 1.2rem; padding: clamp(1rem, 3vw, 1.5rem); }
 .lookup { padding-top: clamp(2rem, 7vw, 4.5rem); }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: clamp(2.45rem, 7vw, 4rem); letter-spacing: -0.065em; line-height: 1.05; }
@@ -43,7 +49,7 @@ button:disabled { opacity: 0.65; cursor: wait; }
 .hint, .lookup-status { margin-top: 0.65rem; font-size: 0.9rem; }
 .hint, .muted { color: var(--muted); }
 .error { color: var(--error); }
-#results, #benchmark { margin-top: 2.3rem; }
+#results { margin-top: 2.3rem; }
 .section-heading p { margin-top: 0.25rem; }
 .queue-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 0.8rem; margin-top: 0.9rem; }
 .queue-card { padding: 1rem 1.15rem; }

@@ -14,6 +14,11 @@ const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle
 const sampleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const number = new Intl.NumberFormat();
 const points = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+const refreshButton = document.querySelector('#refresh-sample');
+const refreshStatus = document.querySelector('#refresh-status');
+let refreshTimer;
+let displayedRefresh;
+let activeView;
 
 const queueNames = new Map([
   ['1:1', 'Standard'], ['1:4', 'Ranked'], ['4:1', 'Street Brawl'],
@@ -90,7 +95,12 @@ function showLookup({ history, streakOutcomes, matchLimit }) {
 async function showBenchmark() {
   try {
     const response = await fetch('benchmark.json');
-    if (!response.ok) return;
+    if (!response.ok) {
+      if (document.querySelector('#benchmark').hidden) {
+        document.querySelector('#benchmark-sample').textContent = 'No ranked snapshot is available yet.';
+      }
+      return;
+    }
     const { sample, results: benchmark } = await response.json();
     const dateRange = date.formatRange(new Date(sample.startInclusive), new Date(sample.endExclusive));
     document.querySelector('#benchmark-sample').textContent =
@@ -117,12 +127,87 @@ async function showBenchmark() {
     }
     document.querySelector('#benchmark-difference').textContent = detail;
     document.querySelector('#benchmark').hidden = false;
+    if (benchmark.streakLengths?.length) {
+      const lengths = benchmark.streakLengths.map((group) => {
+        const label = group.priorLosses === 3 ? '3+ prior losses'
+          : `${group.priorLosses} prior ${group.priorLosses === 1 ? 'loss' : 'losses'}`;
+        const card = element('div', undefined, 'surface queue-card');
+        card.append(rate(label, { ...group, matches: group.observations }, 'comparison'));
+        return card;
+      });
+      document.querySelector('#streak-length-rates').replaceChildren(...lengths);
+      document.querySelector('#streak-lengths').hidden = false;
+    }
   } catch {
     // An unavailable benchmark should leave player lookup usable.
   }
 }
 
-showBenchmark();
+function selectView() {
+  const view = window.location.hash === '#analysis' ? 'analysis' : 'lookup';
+  if (view === activeView) return;
+  activeView = view;
+  for (const link of document.querySelectorAll('[data-view]')) {
+    const selected = link.dataset.view === view;
+    document.querySelector(`#${link.dataset.view}-view`).hidden = !selected;
+    if (selected) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  clearTimeout(refreshTimer);
+  if (view === 'analysis') {
+    showBenchmark();
+    updateRefresh(false);
+  }
+}
+
+async function updateRefresh(start) {
+  clearTimeout(refreshTimer);
+  refreshButton.disabled = true;
+  if (start) message(refreshStatus, 'Requesting a new sample…');
+  try {
+    const options = start
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
+      : {};
+    const response = await fetch('sample-refresh', options);
+    if (!response.ok) {
+      if (response.status === 404) {
+        message(refreshStatus, 'Sample refetch is available in the hosted preview.');
+        return;
+      }
+      throw new Error('Refresh unavailable');
+    }
+    const { state, retryInSeconds, id } = await response.json();
+    const running = state === 'queued' || state === 'running';
+    if (running) {
+      message(refreshStatus, state === 'queued' ? 'Refetch queued. Showing the last published sample.' : 'Collecting a new ranked sample. Showing the last published sample.');
+    } else if (state === 'failed') {
+      message(refreshStatus, 'Refetch failed. The last published sample is still available.');
+    } else if (state === 'succeeded') {
+      message(refreshStatus, 'New ranked sample published.');
+      if (displayedRefresh !== id) {
+        await showBenchmark();
+        displayedRefresh = id;
+      }
+    } else {
+      message(refreshStatus, '');
+    }
+    refreshButton.disabled = running || retryInSeconds > 0;
+    refreshButton.textContent = running ? 'Refetching…' : 'Refetch sample';
+    if (!running && retryInSeconds > 0) {
+      refreshButton.textContent = `Refetch in ${Math.ceil(retryInSeconds / 60)} min`;
+    }
+    if (activeView === 'analysis' && (running || retryInSeconds > 0)) {
+      refreshTimer = setTimeout(() => updateRefresh(false), running ? 4000 : Math.min(60000, retryInSeconds * 1000));
+    }
+  } catch {
+    message(refreshStatus, 'Could not check the refetch. Trying again shortly.');
+    if (activeView === 'analysis') refreshTimer = setTimeout(() => updateRefresh(false), 6000);
+  }
+}
+
+refreshButton.addEventListener('click', () => updateRefresh(true));
+window.addEventListener('hashchange', selectView);
+selectView();
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();

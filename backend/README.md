@@ -90,6 +90,8 @@ java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.web.Pla
 
 The hosted preview reads `cohorts/deadlock/ranked/latest/benchmark.json` from the private **MatchDataBucket** CloudFormation output. Archive completed runs under a unique prefix first, then upload the new aggregate to that latest key. The lookup page reads only the aggregate. It loads the latest published snapshot independently of player searches.
 
+On the hosted **Analysis** tab, **Refetch sample** starts a background collection of a recent three-hour ranked window. The existing benchmark remains visible until a complete sample has been archived and published. The refreshed snapshot also reports win rate separately for 0, 1, 2, or 3+ prior losses. Only one refresh can run at a time, and a ten-minute cooldown follows each completed attempt.
+
 ## Streak outcome analysis
 
 `StreakOutcomeAnalyzer` treats each queue as its own sequence and skips `OTHER` results such as remakes. The first two scored matches in each queue establish history. For each later win or loss, the analyzer checks its two immediately preceding scored outcomes. Two losses put it in `afterTwoLosses`. Every other preceding pair puts it in `otherHistories`, the comparison group for that queue.

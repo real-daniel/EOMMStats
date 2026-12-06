@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101619">
-  <title>Player lookup · EOMMStats</title>
+  <title>EOMMStats · Deadlock</title>
   <link rel="stylesheet" href="lookup.css">
   <script src="lookup.js" defer></script>
 </head>
@@ -17,6 +17,11 @@
   </header>
 
   <main class="shell">
+    <nav class="views" aria-label="EOMMStats views">
+      <a href="#lookup" data-view="lookup" aria-current="page">Player Lookup</a>
+      <a href="#analysis" data-view="analysis">Analysis</a>
+    </nav>
+    <div id="lookup-view">
     <section class="lookup" aria-labelledby="page-title">
       <h1 id="page-title">Player lookup</h1>
       <p class="intro">Explore recent Deadlock matches and compare what happened after two consecutive losses.</p>
@@ -31,16 +36,6 @@
         <p id="lookup-status" class="lookup-status" role="status" hidden></p>
         <p id="lookup-error" class="lookup-status error" role="alert" hidden></p>
       </form>
-    </section>
-
-    <section id="benchmark" aria-labelledby="benchmark-title" hidden>
-      <div class="section-heading">
-        <h2 id="benchmark-title">Ranked sample benchmark</h2>
-        <p id="benchmark-sample" class="muted"></p>
-      </div>
-      <div id="benchmark-rates" class="queue-results"></div>
-      <p id="benchmark-difference" class="method"></p>
-      <p class="method muted">Each player-match counts once. Players can share a match, and missing match histories can influence the comparison.</p>
     </section>
 
     <section id="results" aria-labelledby="results-title" hidden>
@@ -60,6 +55,29 @@
       </div>
       <p class="method muted">Each queue uses its own history. Unscored matches are skipped, and the first two scored matches in each queue establish the starting history.</p>
     </section>
+    </div>
+    <div id="analysis-view" hidden>
+      <section class="lookup" aria-labelledby="analysis-title">
+        <div class="analysis-heading">
+          <div>
+            <h1 id="analysis-title">Analysis</h1>
+            <p id="benchmark-sample" class="intro"></p>
+          </div>
+          <button id="refresh-sample" type="button" disabled>Refetch sample</button>
+        </div>
+        <p id="refresh-status" class="lookup-status muted" role="status" hidden></p>
+      </section>
+      <section id="benchmark" class="surface analysis-card" aria-labelledby="benchmark-title" hidden>
+        <h2 id="benchmark-title">Win rate after two losses</h2>
+        <div id="benchmark-rates" class="queue-results"></div>
+        <p id="benchmark-difference" class="method"></p>
+        <p class="method muted">Each player-match counts once. Shared matches and gaps in the provider’s data can influence the comparison.</p>
+      </section>
+      <section id="streak-lengths" class="surface analysis-card" aria-labelledby="streak-lengths-title" hidden>
+        <h2 id="streak-lengths-title">Win rate by prior loss streak</h2>
+        <div id="streak-length-rates" class="queue-results"></div>
+      </section>
+    </div>
     <footer class="muted">Match histories from the <a href="https://api.deadlock-api.com/docs/">Deadlock API</a> can have gaps.</footer>
   </main>
 </body>

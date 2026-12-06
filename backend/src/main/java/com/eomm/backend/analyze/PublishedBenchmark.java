@@ -13,7 +13,8 @@ import java.util.Map;
 
 /** Reads the latest aggregate snapshot from the private match-data bucket. */
 final class PublishedBenchmark {
-    private static final String KEY = "cohorts/deadlock/ranked/latest/benchmark.json";
+    static final String PREFIX = "cohorts/deadlock/ranked/";
+    static final String KEY = PREFIX + "latest/benchmark.json";
     private static final int MAX_BYTES = 65_536;
     private static final JsonMapper JSON = new JsonMapper();
     private static final Map<String, String> HEADERS = Map.of(
@@ -27,7 +28,7 @@ final class PublishedBenchmark {
         if (bucket == null || bucket.isBlank()) {
             return status(404, "{\"error\":\"Ranked benchmark is not published\"}");
         }
-        try (var stream = Client.INSTANCE.getObject(request -> request.bucket(bucket).key(KEY))) {
+        try (var stream = s3().getObject(request -> request.bucket(bucket).key(KEY))) {
             byte[] object = stream.readNBytes(MAX_BYTES + 1);
             if (object.length > MAX_BYTES) {
                 throw new IOException("Benchmark exceeds its size limit");
@@ -43,6 +44,10 @@ final class PublishedBenchmark {
             System.err.println("Benchmark read failed: " + exception.getClass().getSimpleName());
             return status(503, "{\"error\":\"Ranked benchmark is temporarily unavailable\"}");
         }
+    }
+
+    static S3Client s3() {
+        return Client.INSTANCE;
     }
 
     private static AnalysisApiHandler.Response status(int code, String body) {

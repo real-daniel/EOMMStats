@@ -92,6 +92,8 @@ The hosted preview reads `cohorts/deadlock/ranked/latest/benchmark.json` from th
 
 On the hosted **Analysis** tab, **Refetch sample** starts a background collection of a recent three-hour ranked window. The existing benchmark remains visible until a complete sample has been archived and published. The refreshed snapshot also reports win rate separately for 0, 1, 2, or 3+ prior losses. Only one refresh can run at a time, and a ten-minute cooldown follows each completed attempt.
 
+The aggregate also reports win rates by prior win streak and by match number within an observed ranked session. The session analysis treats a gap of at least 90 minutes between starts as a new session and excludes sessions that may have started before the sample. A third analysis compares how often another observed ranked match starts within 60 minutes after a win versus a loss. It counts only prior matches with the full follow-up window inside the sample. The timer starts at the previous match's start, so it includes time spent playing that match. None of these measures identify how the matchmaker made its decisions.
+
 ## Streak outcome analysis
 
 `StreakOutcomeAnalyzer` treats each queue as its own sequence and skips `OTHER` results such as remakes. The first two scored matches in each queue establish history. For each later win or loss, the analyzer checks its two immediately preceding scored outcomes. Two losses put it in `afterTwoLosses`. Every other preceding pair puts it in `otherHistories`, the comparison group for that queue.

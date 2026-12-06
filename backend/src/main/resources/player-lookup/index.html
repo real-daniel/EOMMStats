@@ -77,6 +77,20 @@
         <h2 id="streak-lengths-title">Win rate by prior loss streak</h2>
         <div id="streak-length-rates" class="queue-results"></div>
       </section>
+      <section id="win-streaks" class="surface analysis-card" aria-labelledby="win-streaks-title" hidden>
+        <h2 id="win-streaks-title">Win rate by prior win streak</h2>
+        <div id="win-streak-rates" class="queue-results"></div>
+      </section>
+      <section id="session-position" class="surface analysis-card" aria-labelledby="session-position-title" hidden>
+        <h2 id="session-position-title">Win rate by match number in a session</h2>
+        <div id="session-position-rates" class="queue-results"></div>
+        <p class="method muted">A gap of 90 minutes between observed ranked starts begins a new session. Sessions that may have started before the sample are excluded.</p>
+      </section>
+      <section id="next-match" class="surface analysis-card" aria-labelledby="next-match-title" hidden>
+        <h2 id="next-match-title">Another ranked match after a win or loss</h2>
+        <div id="next-match-rates" class="queue-results"></div>
+        <p class="method muted">The 60-minute window starts when the prior match begins, so it includes time spent in that match. The rates use only observations with a full hour left in the sample.</p>
+      </section>
     </div>
     <footer class="muted">Match histories from the <a href="https://api.deadlock-api.com/docs/">Deadlock API</a> can have gaps.</footer>
   </main>

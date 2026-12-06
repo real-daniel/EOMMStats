@@ -43,7 +43,7 @@ function message(node, text) {
   node.hidden = !text;
 }
 
-function rate(label, data, className) {
+function rate(label, data, className, action = 'won') {
   const block = element('div', undefined, `rate ${className}`);
   const display = data.winRate === null ? '—' : percent.format(data.winRate);
   block.append(element('span', label, 'rate-label'), element('strong', display));
@@ -54,7 +54,7 @@ function rate(label, data, className) {
     bar.setAttribute('aria-label', label);
     block.append(bar);
   }
-  block.append(element('span', `${data.wins} of ${data.matches} won`, 'count'));
+  block.append(element('span', `${number.format(data.wins)} of ${number.format(data.matches)} ${action}`, 'count'));
   return block;
 }
 
@@ -101,7 +101,7 @@ async function showBenchmark() {
       }
       return;
     }
-    const { sample, results: benchmark } = await response.json();
+    const { sample, results: benchmark, analyses } = await response.json();
     const dateRange = date.formatRange(new Date(sample.startInclusive), new Date(sample.endExclusive));
     document.querySelector('#benchmark-sample').textContent =
       `${dateRange} · ${number.format(sample.normalizedMatches)} ranked matches · ${number.format(sample.distinctPlayers)} players`;
@@ -128,18 +128,51 @@ async function showBenchmark() {
     document.querySelector('#benchmark-difference').textContent = detail;
     document.querySelector('#benchmark').hidden = false;
     if (benchmark.streakLengths?.length) {
-      const lengths = benchmark.streakLengths.map((group) => {
+      renderRates('#streak-lengths', '#streak-length-rates', benchmark.streakLengths.map((group) => {
         const label = group.priorLosses === 3 ? '3+ prior losses'
           : `${group.priorLosses} prior ${group.priorLosses === 1 ? 'loss' : 'losses'}`;
-        const card = element('div', undefined, 'surface queue-card');
-        card.append(rate(label, { ...group, matches: group.observations }, 'comparison'));
-        return card;
-      });
-      document.querySelector('#streak-length-rates').replaceChildren(...lengths);
-      document.querySelector('#streak-lengths').hidden = false;
+        return [label, group];
+      }));
     }
+    showAdditionalAnalyses(analyses);
   } catch {
     // An unavailable benchmark should leave player lookup usable.
+  }
+}
+
+function renderRates(section, results, groups, action, detail) {
+  const cards = groups.map(([label, group]) => {
+    const card = element('div', undefined, 'surface queue-card');
+    card.append(rate(label, { ...group, matches: group.observations }, 'comparison', action));
+    if (detail) card.append(element('p', detail(group), 'method muted'));
+    return card;
+  });
+  document.querySelector(results).replaceChildren(...cards);
+  document.querySelector(section).hidden = false;
+}
+
+function showAdditionalAnalyses(analyses) {
+  if (!analyses) return;
+  if (analyses.winStreaks?.streakLengths.length) {
+    renderRates('#win-streaks', '#win-streak-rates', analyses.winStreaks.streakLengths.map((group) => {
+      const label = group.priorWins === 3 ? '3+ prior wins'
+        : `${group.priorWins} prior ${group.priorWins === 1 ? 'win' : 'wins'}`;
+      return [label, group];
+    }));
+  }
+  if (analyses.sessionPosition?.positions.length) {
+    renderRates('#session-position', '#session-position-rates', analyses.sessionPosition.positions.map((group) =>
+      [group.position === 4 ? 'Match 4+' : `Match ${group.position}`, group]));
+  }
+  if (analyses.nextRankedMatch) {
+    const groups = [
+      ['Following a win', analyses.nextRankedMatch.afterWin],
+      ['Following a loss', analyses.nextRankedMatch.afterLoss],
+    ].map(([label, group]) => [label, {
+      winRate: group.returnRate, observations: group.eligible, wins: group.returned, censored: group.censored,
+    }]);
+    renderRates('#next-match', '#next-match-rates', groups, 'started another match',
+      (group) => `${number.format(group.censored)} excluded near the end of the sample`);
   }
 }
 

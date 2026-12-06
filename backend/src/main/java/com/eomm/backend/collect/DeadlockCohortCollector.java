@@ -1,6 +1,9 @@
 package com.eomm.backend.collect;
 
+import com.eomm.backend.analyze.RankedNextMatchAnalysis;
+import com.eomm.backend.analyze.RankedSessionAnalysis;
 import com.eomm.backend.analyze.RankedStreakBenchmark;
+import com.eomm.backend.analyze.RankedWinStreakAnalysis;
 import com.eomm.backend.model.Game;
 import com.eomm.backend.model.Match;
 import com.eomm.backend.model.MatchHistory;
@@ -52,12 +55,16 @@ public final class DeadlockCohortCollector {
         Pages pages = collectPages(window, DeadlockCohortCollector::fetch);
         Sample sample = normalizeRows(window, pages.rows(), Instant.now(), pages.requests());
         var benchmark = new RankedStreakBenchmark().analyze(sample.histories());
+        var analyses = Map.of(
+                "winStreaks", new RankedWinStreakAnalysis().analyze(sample.histories()),
+                "sessionPosition", new RankedSessionAnalysis().analyze(sample.histories(), window.start().getEpochSecond()),
+                "nextRankedMatch", new RankedNextMatchAnalysis().analyze(sample.histories(), window.end().getEpochSecond()));
 
         Files.createDirectory(output);
         JSON.writeValue(output.resolve("raw.json").toFile(), pages.rows());
         JSON.writeValue(output.resolve("histories.json").toFile(), sample.histories());
         JSON.writerWithDefaultPrettyPrinter().writeValue(output.resolve("benchmark.json").toFile(),
-                Map.of("sample", sample.manifest(), "results", benchmark));
+                Map.of("sample", sample.manifest(), "results", benchmark, "analyses", analyses));
         JSON.writerWithDefaultPrettyPrinter().writeValue(output.resolve("manifest.json").toFile(), sample.manifest());
         System.out.printf("Collected %d unique matches and %d player histories. Wrote %s%n",
                 sample.manifest().uniqueMatches(), sample.histories().size(), output);

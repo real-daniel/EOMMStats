@@ -196,7 +196,7 @@ Resources:
                   Resource: !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/refresh.json'
                 - Effect: Allow
                   Action: lambda:InvokeFunction
-                  Resource: !GetAtt SampleRefreshWorker.Arn
+                  Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-sample-refresh'
           - !Ref AWS::NoValue
 
   AnalysisFunction:
@@ -216,7 +216,7 @@ Resources:
         Variables:
           LOOKUP_PREVIEW_AUTH_SHA256: !Ref LookupPreviewAuthSha256
           BENCHMARK_BUCKET: !Ref MatchData
-          SAMPLE_REFRESH_FUNCTION: !If [LookupPreviewEnabled, !Ref SampleRefreshWorker, '']
+          SAMPLE_REFRESH_FUNCTION: !If [LookupPreviewEnabled, !Sub '${AWS::StackName}-sample-refresh', '']
       Code:
         S3Bucket: !Ref AnalysisArtifactBucket
         S3Key: !Ref AnalysisArtifactKey

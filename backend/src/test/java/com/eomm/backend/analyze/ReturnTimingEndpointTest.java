@@ -62,6 +62,23 @@ class ReturnTimingEndpointTest {
     }
 
     @Test
+    void usesTheSelectedHorizonForBothDeadlineAndCoverage() {
+        var win = new TimedMatch("win", 0, 100, WIN);
+        var next = new TimedMatch("next", 1900, 1950, LOSS);
+        var matches = List.of(win, next);
+        var coverage = List.of(new CoverageWindow(0, 1900));
+        var shortReport = endpoint.analyze(new Request(matches, coverage, 30));
+        assertEquals(1800, shortReport.followUpSeconds());
+        assertEquals(List.of("win"), shortReport.afterWin().returnedAnchorIds());
+        assertEquals(List.of("next"), shortReport.afterLoss().censoredAnchorIds());
+
+        var longerReport = endpoint.analyze(new Request(matches, coverage, 120));
+        assertEquals(7200, longerReport.followUpSeconds());
+        assertEquals(List.of("win"), longerReport.afterWin().censoredAnchorIds());
+        assertThrows(IllegalArgumentException.class, () -> endpoint.analyze(new Request(matches, coverage, 60)));
+    }
+
+    @Test
     void rejectsDuplicateIdsOverlappingMatchesAndInvalidCoverage() {
         var match = new TimedMatch("first", 10, 20, WIN);
         var duplicate = new TimedMatch("first", 30, 40, LOSS);

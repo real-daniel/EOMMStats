@@ -79,4 +79,29 @@ class TeammateLuckEndpointTest {
         assertThrows(IllegalArgumentException.class, () -> endpoint.analyze(new Request(List.of(nullEntry))));
         assertThrows(IllegalArgumentException.class, () -> endpoint.analyze(new Request(null)));
     }
+
+    @Test
+    void shrinksKnownRecordsAndKeepsUnknownEvidenceOutOfTheCohortComparison() {
+        var even = new PriorRecord(1, 2);
+        var afterLoss = new Lobby("after", "ranked", 2, List.of(new PriorRecord(1, 1)), List.of(even, even), true);
+        var other = new Lobby("other", "ranked", 2, List.of(new PriorRecord(0, 1)), List.of(even, even), false);
+        var missing = new Lobby("missing", "ranked", 2, List.of(new PriorRecord(0, 0)), List.of(even, even), true);
+        var unknown = new Lobby("unlabelled", "ranked", 2, List.of(even), List.of(even, even));
+
+        var result = endpoint.analyze(new Request(List.of(afterLoss, other, missing, unknown), 3));
+
+        assertEquals(3, result.priorGames());
+        assertEquals(0.625, result.lobbies().getFirst().teammateMeanWinRate());
+        assertEquals(SkipReason.UNKNOWN_PRIOR_RECORD, result.lobbies().get(2).skipReason());
+        var cohorts = result.cohortComparisons().getFirst();
+        assertEquals(new TeammateLuckEndpoint.Cohort(2, 1, 1, 0.125), cohorts.afterTwoLosses());
+        assertEquals(new TeammateLuckEndpoint.Cohort(1, 1, 0, -0.125), cohorts.otherHistories());
+        assertEquals(new TeammateLuckEndpoint.Cohort(1, 1, 0, 0.0), cohorts.unknownHistory());
+        assertEquals(0.25, cohorts.afterLossMinusOtherGap());
+    }
+
+    @Test
+    void rejectsNegativePriorGames() {
+        assertThrows(IllegalArgumentException.class, () -> endpoint.analyze(new Request(List.of(), -1)));
+    }
 }

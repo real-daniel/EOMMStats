@@ -70,6 +70,54 @@ class DeadlockRollingCollectorTest {
                 DeadlockRollingCollector.latestPatch(feed, NOW));
     }
 
+    @Test
+    void publishesAllMatchmakingAnalysesWithAggregateEvidence() throws Exception {
+        var rows = JSON.createArrayNode();
+        addMatch(rows, 11, "2026-12-05 06:00:00", false);
+        addMatch(rows, 12, "2026-12-05 06:20:00", false);
+        addMatch(rows, 13, "2026-12-05 06:40:00", true);
+        for (var match : rows) {
+            for (var node : match.path("players")) {
+                var player = (com.fasterxml.jackson.databind.node.ObjectNode) node;
+                boolean team0 = player.path("account_id").asInt() <= 6;
+                player.put("team", team0 ? "Team0" : "Team1");
+                player.put("player_rank_initial_display_rank", team0 ? 66 : 71);
+                player.put("abandon_match_time_s", 0);
+                player.putArray("stats_time_stamp_s").add(540).add(900);
+                player.putArray("stats_net_worth").add(team0 ? 100 : 300).add(team0 ? 200 : 500);
+            }
+            ((com.fasterxml.jackson.databind.node.ObjectNode) match).put("duration_s", 1000)
+                    .put("winning_team", match.path("match_id").asInt() == 13 ? "Team0" : "Team1");
+        }
+        var report = DeadlockRollingCollector.collect(NOW,
+                new DeadlockRollingCollector.Patch("Update", "2026-12-05T04:00:00Z"),
+                (start, end) -> new DeadlockCohortCollector.Pages(
+                        start.equals(Instant.parse("2026-12-05T06:00:00Z")) ? rows : JSON.createArrayNode(), 0),
+                (ids, timeline) -> {
+                    var matches = JSON.createArrayNode();
+                    rows.forEach(row -> {
+                        if (ids.contains(row.path("match_id").asText())) {
+                            matches.add(row);
+                        }
+                    });
+                    return matches;
+                });
+
+        var dashboard = JSON.valueToTree(report).path("snapshots").path("12h").path("matchmaking");
+        assertEquals(12, dashboard.at("/coverage/panelPlayers").asInt());
+        assertEquals(36, dashboard.at("/coverage/completeRosterObservations").asInt());
+        assertEquals(2, dashboard.at("/teammateLuck/comparableMatches").asInt());
+        assertEquals(3, dashboard.at("/returnTiming").size());
+        assertEquals(2, dashboard.at("/matchShape/overall/stomps/stompMatches").asInt());
+        assertEquals(1, dashboard.at("/matchShape/overall/comebacks/comebackMatches").asInt());
+        assertEquals(1.0, dashboard.at("/lobbyPatterns/overall/rankSpread/meanRankSpread").asDouble());
+        assertEquals(0, dashboard.at("/lobbyPatterns/overall/parties/knownPartyAssignments").asInt());
+        assertTrue(dashboard.at("/patchComparison/queues/0/lobbyRankSpread/after").isNull());
+        assertTrue(dashboard.hasNonNull("streakBaseline"));
+        assertTrue(dashboard.hasNonNull("sessionMatchmaking"));
+        assertFalse(dashboard.toString().contains("matchId"));
+    }
+
     private static void addMatch(ArrayNode rows, int id, String start, boolean firstTeamWins) {
         var players = rows.addObject().put("match_id", id).put("start_time", start)
                 .put("game_mode", "Normal").put("match_mode", "Ranked").put("match_outcome", "TeamWin")

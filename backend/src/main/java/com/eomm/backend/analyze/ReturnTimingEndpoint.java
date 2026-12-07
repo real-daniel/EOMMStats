@@ -9,9 +9,13 @@ import java.util.HashSet;
 import java.util.List;
 
 public final class ReturnTimingEndpoint {
-    private static final long FOLLOW_UP_SECONDS = Duration.ofHours(8).toSeconds();
+    private static final int DEFAULT_FOLLOW_UP_MINUTES = 480;
 
-    public record Request(List<TimedMatch> matches, List<CoverageWindow> coverage) {}
+    public record Request(List<TimedMatch> matches, List<CoverageWindow> coverage, Integer followUpMinutes) {
+        public Request(List<TimedMatch> matches, List<CoverageWindow> coverage) {
+            this(matches, coverage, null);
+        }
+    }
 
     public record TimedMatch(String id, long startedAtEpochSeconds, long endedAtEpochSeconds, Outcome outcome) {}
 
@@ -27,6 +31,11 @@ public final class ReturnTimingEndpoint {
         if (request == null || request.matches() == null || request.coverage() == null) {
             throw new IllegalArgumentException("Match and coverage lists are required");
         }
+        int minutes = request.followUpMinutes() == null ? DEFAULT_FOLLOW_UP_MINUTES : request.followUpMinutes();
+        if (minutes != 30 && minutes != 120 && minutes != 480) {
+            throw new IllegalArgumentException("Choose a follow-up window of 30, 120 or 480 minutes");
+        }
+        long followUpSeconds = Duration.ofMinutes(minutes).toSeconds();
 
         List<TimedMatch> matches = chronologicalMatches(request.matches());
         List<CoverageWindow> windows = mergedCoverage(request.coverage());
@@ -46,21 +55,21 @@ public final class ReturnTimingEndpoint {
             }
 
             // Even a known return is censored when the full window cannot be evaluated uniformly.
-            if (windowIndex == windows.size() || !coversFollowUp(windows.get(windowIndex), endedAt)) {
+            if (windowIndex == windows.size() || !coversFollowUp(windows.get(windowIndex), endedAt, followUpSeconds)) {
                 tally.censored.add(match.id());
             } else if (index + 1 < matches.size()
-                    && matches.get(index + 1).startedAtEpochSeconds() - endedAt <= FOLLOW_UP_SECONDS) {
+                    && matches.get(index + 1).startedAtEpochSeconds() - endedAt <= followUpSeconds) {
                 tally.returned.add(match.id());
             } else {
                 tally.didNotReturn.add(match.id());
             }
         }
-        return new Report(FOLLOW_UP_SECONDS, wins.summary(), losses.summary());
+        return new Report(followUpSeconds, wins.summary(), losses.summary());
     }
 
-    private static boolean coversFollowUp(CoverageWindow window, long endedAt) {
+    private static boolean coversFollowUp(CoverageWindow window, long endedAt, long followUpSeconds) {
         return window.startedAtEpochSeconds() <= endedAt
-                && window.endedAtEpochSeconds() - endedAt >= FOLLOW_UP_SECONDS;
+                && window.endedAtEpochSeconds() - endedAt >= followUpSeconds;
     }
 
     private static List<TimedMatch> chronologicalMatches(List<TimedMatch> matches) {

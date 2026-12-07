@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,13 +49,18 @@ public final class DeadlockRollingCollector {
         }
         try (var s3 = S3Client.builder().httpClientBuilder(UrlConnectionHttpClient.builder()).build()) {
             var storage = new S3Storage(s3, args[0]);
-            var report = collect(Instant.now(), fetchPatch(), storage);
+            var report = collect(Instant.now(), fetchPatch(), storage, DeadlockCohortCollector::fetchDetails);
             storage.publish(report);
             System.out.println("Published ranked presets: " + report.snapshots().keySet());
         }
     }
 
     static Report collect(Instant now, Patch patch, HourSource source) throws IOException, InterruptedException {
+        return collect(now, patch, source, null);
+    }
+
+    static Report collect(Instant now, Patch patch, HourSource source, RankedMatchEvidence.Source details)
+            throws IOException, InterruptedException {
         Instant end = now.minus(90, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.HOURS);
         var ranges = new LinkedHashMap<String, Range>();
         ranges.put("12h", new Range(end.minus(12, ChronoUnit.HOURS), end));
@@ -72,10 +78,21 @@ public final class DeadlockRollingCollector {
 
         Instant earliest = ranges.values().stream().map(Range::start)
                 .min(Comparator.naturalOrder()).orElseThrow().truncatedTo(ChronoUnit.HOURS);
+        long patchWindow = ranges.containsKey("patch") ? Math.min(7 * 24 * HOUR, Duration.between(patchAt, end).toSeconds()) : 0;
+        var evidence = new RankedMatchEvidence();
+        if (details != null && patchWindow > 0) {
+            Instant before = patchAt.minusSeconds(patchWindow).truncatedTo(ChronoUnit.HOURS);
+            if (before.isBefore(earliest)) {
+                earliest = before;
+            }
+        }
         var hours = new ArrayList<Hour>();
         for (Instant from = earliest; from.isBefore(end); from = from.plusSeconds(HOUR)) {
             Instant until = from.plusSeconds(HOUR);
             var hour = source.hour(from, until);
+            if (details != null) {
+                evidence.index(hour.rows());
+            }
             var window = new DeadlockCohortCollector.Window(from, until);
             var sample = DeadlockCohortCollector.normalizeRows(window, hour.rows(), now, hour.requests(), true);
             // The patch can begin partway through a cached hour.
@@ -97,15 +114,43 @@ public final class DeadlockRollingCollector {
             }
         }
 
-        var snapshots = new LinkedHashMap<String, Object>();
+        var snapshots = new LinkedHashMap<String, Map<String, Object>>();
+        var matchShapeSamples = new LinkedHashMap<String, List<String>>();
+        var panels = new LinkedHashMap<String, List<MatchHistory>>();
+        var metadataIds = new LinkedHashSet<String>();
+        var timelineIds = new LinkedHashSet<String>();
+        var patchIds = details == null ? List.<String>of() : evidence.patchSample(patchAt.getEpochSecond(), patchWindow);
+        metadataIds.addAll(patchIds);
         for (var entry : ranges.entrySet()) {
             var sample = merge(entry.getValue(), hours, now);
             if (sample.manifest().normalizedMatches() > 0) {
-                snapshots.put(entry.getKey(), DeadlockCohortCollector.benchmark(sample));
+                snapshots.put(entry.getKey(), new LinkedHashMap<>(DeadlockCohortCollector.benchmark(sample)));
+                if (details != null) {
+                    var panel = RollingMatchmakingAnalyses.panel(sample.histories());
+                    panels.put(entry.getKey(), panel);
+                    for (var history : panel) {
+                        history.matches().forEach(match -> metadataIds.add(match.id()));
+                    }
+                    var shape = evidence.shapeSample(entry.getValue());
+                    matchShapeSamples.put(entry.getKey(), shape);
+                    timelineIds.addAll(shape);
+                }
             }
         }
         if (!snapshots.containsKey("7d")) {
             throw new IOException("No scored ranked matches were returned for the weekly window");
+        }
+        if (details != null) {
+            metadataIds.removeAll(timelineIds);
+            evidence.enrich(details, metadataIds, timelineIds);
+            var analyses = new RollingMatchmakingAnalyses(evidence, patchAt.getEpochSecond(), patchWindow, patchIds, hours);
+            for (var entry : ranges.entrySet()) {
+                String key = entry.getKey();
+                if (panels.containsKey(key)) {
+                    snapshots.get(key).put("matchmaking",
+                            analyses.analyze(entry.getValue(), panels.get(key), matchShapeSamples.get(key)));
+                }
+            }
         }
         return new Report(now.toString(), patch, patchStatus, snapshots);
     }
@@ -260,5 +305,5 @@ public final class DeadlockRollingCollector {
     record Range(Instant start, Instant end) {}
     record Hour(Instant start, Instant end, DeadlockCohortCollector.Sample sample, DeadlockCohortCollector.Sample partial) {}
     record Patch(String title, String publishedAt) {}
-    record Report(String publishedAt, Patch patch, String patchStatus, Map<String, Object> snapshots) {}
+    record Report(String publishedAt, Patch patch, String patchStatus, Map<String, Map<String, Object>> snapshots) {}
 }

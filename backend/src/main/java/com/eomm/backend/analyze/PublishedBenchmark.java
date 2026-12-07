@@ -16,6 +16,7 @@ final class PublishedBenchmark {
     static final String PREFIX = "cohorts/deadlock/ranked/";
     static final String KEY = PREFIX + "latest/benchmark.json";
     private static final int MAX_BYTES = 65_536;
+    private static final int MAX_ROLLING_BYTES = 262_144;
     private static final JsonMapper JSON = new JsonMapper();
     private static final Map<String, String> HEADERS = Map.of(
             "content-type", "application/json; charset=utf-8", "cache-control", "no-store",
@@ -37,8 +38,9 @@ final class PublishedBenchmark {
             return status(404, "{\"error\":\"Ranked benchmark is not published\"}");
         }
         try (var stream = s3().getObject(request -> request.bucket(bucket).key(key))) {
-            byte[] object = stream.readNBytes(MAX_BYTES + 1);
-            if (object.length > MAX_BYTES) {
+            int maxBytes = rolling ? MAX_ROLLING_BYTES : MAX_BYTES;
+            byte[] object = stream.readNBytes(maxBytes + 1);
+            if (object.length > maxBytes) {
                 throw new IOException("Benchmark exceeds its size limit");
             }
             var data = JSON.readTree(object);

@@ -85,6 +85,19 @@ public final class DeadlockCohortCollector {
                 + "?game_mode=normal&match_mode=ranked&extra_player_columns=player_match_outcome"
                 + "&order_by=match_id&order_direction=asc"
                 + "&min_unix_timestamp=" + start + "&max_unix_timestamp=" + (end - 1) + "&limit=" + limit);
+        return fetch(uri);
+    }
+
+    static JsonNode fetchDetails(List<String> ids, boolean timeline) throws IOException, InterruptedException {
+        String columns = "player_rank_initial_display_rank,abandon_match_time_s";
+        if (timeline) {
+            columns += ",stats.time_stamp_s,stats.net_worth";
+        }
+        return fetch(URI.create(SOURCE + "?match_ids=" + String.join(",", ids) + "&limit=" + ids.size()
+                + "&extra_player_columns=" + columns));
+    }
+
+    private static JsonNode fetch(URI uri) throws IOException, InterruptedException {
         var request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(40)).GET().build();
         var response = HTTP.send(request, HttpResponse.BodyHandlers.ofByteArray());
         if (response.statusCode() != 200) {

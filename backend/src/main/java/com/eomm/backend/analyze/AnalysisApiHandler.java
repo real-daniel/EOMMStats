@@ -28,6 +28,12 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
     private final StreakOutcomesEndpoint streakOutcomes = new StreakOutcomesEndpoint();
     private final ReturnTimingEndpoint returnTiming = new ReturnTimingEndpoint();
     private final TeammateLuckEndpoint teammateLuck = new TeammateLuckEndpoint();
+    private final LobbyDifficultyEndpoint lobbyDifficulty = new LobbyDifficultyEndpoint();
+    private final StreakBaselineEndpoint streakBaseline = new StreakBaselineEndpoint();
+    private final MatchShapeEndpoint matchShape = new MatchShapeEndpoint();
+    private final PatchComparisonEndpoint patchComparison = new PatchComparisonEndpoint();
+    private final SessionMatchmakingEndpoint sessionMatchmaking = new SessionMatchmakingEndpoint();
+    private final LobbyPatternsEndpoint lobbyPatterns = new LobbyPatternsEndpoint();
     private final PlayerLookupEndpoint playerLookup;
     private final PlayerLookupPreview preview;
 
@@ -110,6 +116,12 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
             case "streak-outcomes" -> response(200, streakOutcomes.analyze(readBody(event, MatchHistory.class)));
             case "return-timing" -> response(200, returnTiming.analyze(readBody(event, ReturnTimingEndpoint.Request.class)));
             case "teammate-luck" -> response(200, teammateLuck.analyze(readBody(event, TeammateLuckEndpoint.Request.class)));
+            case "lobby-difficulty" -> response(200, lobbyDifficulty.analyze(readBody(event, LobbyDifficultyEndpoint.Request.class)));
+            case "streak-baseline" -> response(200, streakBaseline.analyze(readBody(event, StreakBaselineEndpoint.Request.class)));
+            case "match-shape" -> response(200, matchShape.analyze(readBody(event, MatchShapeEndpoint.Request.class)));
+            case "patch-comparison" -> response(200, patchComparison.analyze(readBody(event, PatchComparisonEndpoint.Request.class)));
+            case "session-matchmaking" -> response(200, sessionMatchmaking.analyze(readBody(event, SessionMatchmakingEndpoint.Request.class)));
+            case "lobby-patterns" -> response(200, lobbyPatterns.analyze(readBody(event, LobbyPatternsEndpoint.Request.class)));
             case "player-lookup" -> lookup(event);
             default -> error(404, "Unknown analysis type");
         };

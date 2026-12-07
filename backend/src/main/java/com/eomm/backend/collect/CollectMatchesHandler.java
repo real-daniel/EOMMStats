@@ -25,6 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 public final class CollectMatchesHandler implements RequestHandler<CollectMatchesHandler.Request, RawMatchHistory> {
+    static final String RIOT_MATCHES = "/lol/match/v5/matches/";
     private static final int MAX_MATCHES = 20;
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(5);
     private static final HttpClient CLIENT = HttpClient.newBuilder()
@@ -86,25 +87,12 @@ public final class CollectMatchesHandler implements RequestHandler<CollectMatche
     }
 
     private List<String> collectRiot(PlayerReference player, int limit) {
-        if (player.playerId() == null || !player.playerId().matches("[a-zA-Z0-9_-]{1,128}")) {
-            throw new IllegalArgumentException("League of Legends playerId must be a Riot PUUID");
-        }
-        String region = riotRegion(player.platform());
-        if (riotApiKey == null || riotApiKey.isBlank()) {
-            throw new IllegalStateException("RIOT_API_KEY is required for League of Legends collection");
-        }
-
-        URI base = riotBase.apply(region);
-        String matchesPath = "/lol/match/v5/matches/";
-        URI history = base.resolve(matchesPath + "by-puuid/" + player.playerId() + "/ids?start=0&count=" + limit);
-        JsonNode ids = get(history, Game.LEAGUE_OF_LEGENDS, "X-Riot-Token", riotApiKey);
+        requireRiotPuuid(player.playerId());
+        URI base = riotRoute(player.platform());
+        JsonNode ids = riotGet(base, "by-puuid/" + player.playerId() + "/ids?start=0&count=" + limit);
         var uniqueIds = new LinkedHashSet<String>();
         for (JsonNode entry : ProviderJson.array(ids, "Riot match IDs")) {
-            String id = ProviderJson.text(entry, "Riot match ID");
-            if (!id.matches("[A-Z0-9]+_[0-9]+")) {
-                throw new IllegalArgumentException("Invalid Riot match ID returned by Match-V5");
-            }
-            uniqueIds.add(id);
+            uniqueIds.add(riotMatchId(entry));
             if (uniqueIds.size() == limit) {
                 break;
             }
@@ -112,13 +100,58 @@ public final class CollectMatchesHandler implements RequestHandler<CollectMatche
 
         List<String> matches = new ArrayList<>(uniqueIds.size());
         for (String id : uniqueIds) {
-            JsonNode match = get(base.resolve(matchesPath + id), Game.LEAGUE_OF_LEGENDS, "X-Riot-Token", riotApiKey);
-            if (!id.equals(match.path("metadata").path("matchId").textValue())) {
-                throw new IllegalArgumentException("Riot match details did not match the requested match ID");
-            }
-            matches.add(match.toString());
+            matches.add(riotMatch(base, id).toString());
         }
         return List.copyOf(matches);
+    }
+
+    URI riotRoute(String platform) {
+        String region = riotRegion(platform);
+        requireRiotKey();
+        return riotBase.apply(region);
+    }
+
+    private void requireRiotKey() {
+        if (riotApiKey == null || riotApiKey.isBlank()) {
+            throw new IllegalStateException("RIOT_API_KEY is required for League of Legends collection");
+        }
+    }
+
+    JsonNode riotMatch(URI base, String id) {
+        JsonNode match = riotGet(base, id);
+        if (!id.equals(match.path("metadata").path("matchId").textValue())) {
+            throw new IllegalArgumentException("Riot match details did not match the requested match ID");
+        }
+        return match;
+    }
+
+    JsonNode riotGet(URI base, String path) {
+        return get(base.resolve(RIOT_MATCHES + path), Game.LEAGUE_OF_LEGENDS, "X-Riot-Token", riotApiKey);
+    }
+
+    URI riotPlatform(String platform) {
+        riotRegion(platform);
+        requireRiotKey();
+        return riotBase.apply(platform.strip().toLowerCase(Locale.ROOT));
+    }
+
+    JsonNode riotRankEntries(URI platform, String puuid) {
+        return get(platform.resolve("/lol/league/v4/entries/by-puuid/" + puuid),
+                Game.LEAGUE_OF_LEGENDS, "X-Riot-Token", riotApiKey);
+    }
+
+    static void requireRiotPuuid(String playerId) {
+        if (playerId == null || !playerId.matches("[a-zA-Z0-9_-]{1,128}")) {
+            throw new IllegalArgumentException("League of Legends playerId must be a Riot PUUID");
+        }
+    }
+
+    static String riotMatchId(JsonNode entry) {
+        String id = ProviderJson.text(entry, "Riot match ID");
+        if (!id.matches("[A-Z0-9]+_[0-9]+")) {
+            throw new IllegalArgumentException("Invalid Riot match ID returned by Match-V5");
+        }
+        return id;
     }
 
     private static String riotRegion(String platform) {
@@ -180,6 +213,18 @@ public final class CollectMatchesHandler implements RequestHandler<CollectMatche
                     first.isAfter(second) ? first : second);
             throw new IllegalStateException("Riot returned HTTP 429. Retry after " + nextAllowed);
         }
+        if (game == Game.LEAGUE_OF_LEGENDS) {
+            throw new RiotHttpException(status);
+        }
         throw new IllegalStateException(game + " returned HTTP " + status);
+    }
+
+    static final class RiotHttpException extends IllegalStateException {
+        final int status;
+
+        RiotHttpException(int status) {
+            super(Game.LEAGUE_OF_LEGENDS + " returned HTTP " + status);
+            this.status = status;
+        }
     }
 }

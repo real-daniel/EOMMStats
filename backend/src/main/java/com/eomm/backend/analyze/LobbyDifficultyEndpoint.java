@@ -9,12 +9,16 @@ import java.util.List;
 
 /** Compares observed pre-match roster ranks within the same player and rank, patch, and UTC hour. */
 public final class LobbyDifficultyEndpoint {
-    private static final int TEAM_SIZE = 6;
-    private static final String METHOD = "Ranked Deadlock observations only. Streaks use the supplied scored history. "
+    private static final int DEFAULT_TEAM_SIZE = 6;
+    private static final String METHOD = "Streaks use the supplied scored history. "
             + "Compared groups share an exact focal display rank, patch, UTC hour of day and player. "
             + "Each stratum is weighted by the smaller group count. Display rank is a proxy for skill.";
 
-    public record Request(List<PlayerHistory> players) {}
+    public record Request(List<PlayerHistory> players, Integer teamSize) {
+        public Request(List<PlayerHistory> players) {
+            this(players, null);
+        }
+    }
 
     public record PlayerHistory(String playerId, List<Observation> matches) {}
 
@@ -35,6 +39,10 @@ public final class LobbyDifficultyEndpoint {
         if (request == null || request.players() == null) {
             throw new IllegalArgumentException("Player histories are required");
         }
+        int teamSize = request.teamSize() == null ? DEFAULT_TEAM_SIZE : request.teamSize();
+        if (teamSize < 2 || teamSize > 64) {
+            throw new IllegalArgumentException("Team size must be between 2 and 64");
+        }
         var playerIds = new HashSet<String>();
         var totals = new Totals();
         for (PlayerHistory player : request.players()) {
@@ -44,12 +52,12 @@ public final class LobbyDifficultyEndpoint {
             if (!playerIds.add(player.playerId())) {
                 throw new IllegalArgumentException("Duplicate player ID");
             }
-            compare(player.matches(), totals);
+            compare(player.matches(), totals, teamSize);
         }
         return totals.result(playerIds.size());
     }
 
-    private static void compare(List<Observation> observations, Totals totals) {
+    private static void compare(List<Observation> observations, Totals totals, int teamSize) {
         var matchIds = new HashSet<String>();
         for (Observation match : observations) {
             if (match == null || match.id() == null || match.id().isBlank()
@@ -73,7 +81,7 @@ public final class LobbyDifficultyEndpoint {
                 boolean afterLosses = priorLosses >= 2;
                 Counts counts = afterLosses ? totals.lossCounts : totals.otherCounts;
                 counts.eligible++;
-                Roster roster = roster(match);
+                Roster roster = roster(match, teamSize);
                 if (roster == null) {
                     counts.missing++;
                 } else {
@@ -93,9 +101,9 @@ public final class LobbyDifficultyEndpoint {
         }
     }
 
-    private static Roster roster(Observation match) {
+    private static Roster roster(Observation match, int teamSize) {
         if (match.patch() == null || match.patch().isBlank() || match.playerRank() == null || match.playerRank() <= 0
-                || !complete(match.teammateRanks(), TEAM_SIZE - 1) || !complete(match.opponentRanks(), TEAM_SIZE)) {
+                || !complete(match.teammateRanks(), teamSize - 1) || !complete(match.opponentRanks(), teamSize)) {
             return null;
         }
         var teammates = match.teammateRanks().stream().mapToInt(Integer::intValue).summaryStatistics();

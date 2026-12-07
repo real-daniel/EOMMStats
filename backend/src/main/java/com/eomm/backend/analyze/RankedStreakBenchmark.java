@@ -17,6 +17,10 @@ public final class RankedStreakBenchmark {
     private final StreakOutcomeAnalyzer analyzer = new StreakOutcomeAnalyzer();
 
     public Report analyze(List<MatchHistory> histories) {
+        return analyze(histories, "1:4");
+    }
+
+    public Report analyze(List<MatchHistory> histories, String queueId) {
         var eligible = new ArrayList<PlayerTally>();
         long streakMatches = 0;
         long streakWins = 0;
@@ -28,7 +32,7 @@ public final class RankedStreakBenchmark {
         long[] lengthWins = new long[4];
         for (MatchHistory history : histories) {
             for (var queue : analyzer.analyze(history.matches()).queues()) {
-                if (!"1:4".equals(queue.queueId())) {
+                if (!queueId.equals(queue.queueId())) {
                     continue;
                 }
                 var streak = queue.afterTwoLosses();
@@ -36,7 +40,7 @@ public final class RankedStreakBenchmark {
                 if (streak.matches() + other.matches() == 0) {
                     continue;
                 }
-                tallyStreakLengths(history, lengthMatches, lengthWins);
+                tallyStreakLengths(history, queueId, lengthMatches, lengthWins);
                 eligible.add(new PlayerTally(streak.matches(), streak.wins(), other.matches(), other.wins()));
                 streakMatches += streak.matches();
                 streakWins += streak.wins();
@@ -65,11 +69,11 @@ public final class RankedStreakBenchmark {
         return new Report(histories.size(), eligible.size(), afterTwoLosses, otherHistories, difference, interval, lengths);
     }
 
-    private static void tallyStreakLengths(MatchHistory history, long[] observations, long[] wins) {
+    private static void tallyStreakLengths(MatchHistory history, String queueId, long[] observations, long[] wins) {
         int losses = 0;
         int previous = 0;
         var matches = history.matches().stream()
-                .filter(match -> "1:4".equals(match.queueId()) && match.outcome() != Match.Outcome.OTHER)
+                .filter(match -> queueId.equals(match.queueId()) && match.outcome() != Match.Outcome.OTHER)
                 .sorted(Comparator.comparingLong(Match::startedAtEpochSeconds).thenComparing(Match::id)).toList();
         for (Match match : matches) {
             boolean won = match.outcome() == Match.Outcome.WIN;

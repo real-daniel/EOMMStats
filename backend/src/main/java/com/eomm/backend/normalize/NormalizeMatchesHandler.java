@@ -7,8 +7,8 @@ import com.eomm.backend.model.Match.Outcome;
 import com.eomm.backend.model.MatchHistory;
 import com.eomm.backend.model.RawMatchHistory;
 import com.eomm.backend.provider.ProviderJson;
+import com.eomm.backend.provider.RiotMatchFields;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.BooleanNode;
 
 import java.util.Comparator;
 import java.util.HashMap;
@@ -66,7 +66,6 @@ public final class NormalizeMatchesHandler implements RequestHandler<RawMatchHis
         String queueId = Long.toString(ProviderJson.nonnegative(info.path("queueId"), "info.queueId"));
 
         JsonNode player = null;
-        boolean remake = false;
         for (JsonNode participant : ProviderJson.array(info.path("participants"), "info.participants")) {
             if (playerId.equals(participant.path("puuid").textValue())) {
                 if (player != null) {
@@ -74,14 +73,13 @@ public final class NormalizeMatchesHandler implements RequestHandler<RawMatchHis
                 }
                 player = participant;
             }
-            remake |= BooleanNode.TRUE.equals(participant.path("gameEndedInEarlySurrender"));
         }
         if (player == null) {
             throw new IllegalArgumentException("Riot match does not include the requested player");
         }
 
         Outcome outcome = Outcome.OTHER;
-        if (!remake) {
+        if (!RiotMatchFields.unscored(info)) {
             JsonNode win = player.path("win");
             if (!win.isBoolean()) {
                 throw new IllegalArgumentException("Expected a boolean Riot player win outcome");

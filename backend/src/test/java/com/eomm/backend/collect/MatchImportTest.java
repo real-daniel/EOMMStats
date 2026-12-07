@@ -1,11 +1,20 @@
 package com.eomm.backend.collect;
 
+import com.eomm.backend.analyze.LobbyDifficultyEndpoint;
+import com.eomm.backend.analyze.LobbyPatternsEndpoint;
+import com.eomm.backend.analyze.MatchShapeEndpoint;
+import com.eomm.backend.analyze.PatchComparisonEndpoint;
+import com.eomm.backend.analyze.ReturnTimingEndpoint;
+import com.eomm.backend.analyze.SessionMatchmakingEndpoint;
+import com.eomm.backend.analyze.StreakBaselineEndpoint;
+import com.eomm.backend.analyze.TeammateLuckEndpoint;
 import com.eomm.backend.model.Game;
 import com.eomm.backend.model.Match;
 import com.eomm.backend.model.Match.Outcome;
 import com.eomm.backend.model.PlayerReference;
 import com.eomm.backend.model.RawMatchHistory;
 import com.eomm.backend.normalize.NormalizeMatchesHandler;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -17,12 +26,18 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class MatchImportTest {
+    private static final JsonMapper JSON = new JsonMapper();
+    private static final long WINDOW_START = 1_700_000_000L;
+    private static final long WEEK = 604_800L;
     private static final PlayerReference DEADLOCK = new PlayerReference(Game.DEADLOCK, "42", null);
     private static final PlayerReference LEAGUE = new PlayerReference(Game.LEAGUE_OF_LEGENDS, "player-uuid", "NA1");
     private static final String RIOT_IDS = "/lol/match/v5/matches/by-puuid/player-uuid/ids";
@@ -73,6 +88,131 @@ class MatchImportTest {
         assertEquals(List.of(
                 new Match("NA1_1", 1_700_000_100L, "420", Outcome.WIN),
                 new Match("NA1_2", 1_700_000_200L, "420", Outcome.OTHER)), normalize.handleRequest(raw, null).matches());
+    }
+
+    @Test
+    void collectsSharedRankedRostersAndTimelinesForTheExistingAnalysisModels() {
+        String idList = "[\"NA1_4\",\"NA1_3\",\"NA1_2\",\"NA1_1\"]";
+        serve(RIOT_IDS, exchange -> reply(exchange, 200, idList));
+        serve("/lol/match/v5/matches/by-puuid/z-uuid/ids", exchange -> reply(exchange, 200, idList));
+        serveRanked("NA1_1", WINDOW_START + 100, false, false);
+        serveRanked("NA1_2", WINDOW_START + 1_450, false, false);
+        serveRanked("NA1_3", WINDOW_START + WEEK + 100, true, false);
+        serveRanked("NA1_4", WINDOW_START + WEEK + 3_000, false, true);
+        serve("/lol/match/v5/matches/NA1_1/timeline", exchange -> reply(exchange, 200, timeline("NA1_1")));
+        serve("/lol/match/v5/matches/NA1_2/timeline", exchange -> reply(exchange, 404, "{}"));
+        serve("/lol/match/v5/matches/NA1_3/timeline", exchange -> reply(exchange, 200, timeline("NA1_3")));
+
+        var collector = new LeagueRankedCollector(collector("test-riot-key"));
+        var result = collector.collect(new LeagueRankedCollector.Request("na1", 420, WINDOW_START,
+                WINDOW_START + 2 * WEEK, List.of("z-uuid", "player-uuid"), 4, 3, WINDOW_START + WEEK, WEEK));
+
+        assertEquals(List.of("americas"), regions);
+        assertEquals(9, requests.size());
+        assertTrue(requests.getFirst().query().contains("queue=420&startTime=" + WINDOW_START));
+        assertTrue(requests.getFirst().query().endsWith("&start=0&count=5"));
+        assertTrue(requests.stream().allMatch(request -> "test-riot-key".equals(request.riotToken())));
+        var sample = result.sample();
+        assertEquals(4, sample.matches().size());
+        assertEquals(2, sample.availableTimelines());
+        assertEquals(WINDOW_START + 1_300, sample.matches().getFirst().endedAtEpochSeconds());
+        assertEquals("15.23", sample.matches().getFirst().patch());
+        assertEquals("16.1", sample.matches().get(2).patch());
+        assertEquals(Outcome.OTHER, sample.seeds().getFirst().history().matches().getLast().outcome());
+
+        var inputs = result.analysisInputs();
+        assertEquals(5, inputs.lobbyDifficulty().teamSize());
+        assertEquals(0, new LobbyDifficultyEndpoint().analyze(inputs.lobbyDifficulty()).comparableStrata());
+        var luck = new TeammateLuckEndpoint().analyze(inputs.teammateLuck());
+        assertEquals(2, luck.queues().getFirst().comparableMatches());
+        assertEquals(1, luck.cohortComparisons().getFirst().afterTwoLosses().comparableMatches());
+        assertEquals(6, new StreakBaselineEndpoint().analyze(inputs.streakBaseline()).queues().getFirst().scoredMatches());
+        assertEquals(1, new ReturnTimingEndpoint().analyze(inputs.returnTiming().getFirst().horizons().getFirst())
+                .afterLoss().returnedMatches());
+        var shape = new MatchShapeEndpoint().analyze(inputs.matchShape()).overall();
+        assertEquals(1, shape.stomps().stompMatches());
+        assertEquals(1, shape.comebacks().comebackMatches());
+        assertEquals(0, shape.earlyExits().eligibleMatches());
+        assertNotNull(new PatchComparisonEndpoint().analyze(inputs.patchComparison()).queues().getFirst().returnRate().change());
+        var session = new SessionMatchmakingEndpoint().analyze(inputs.sessionMatchmaking()).queues().getFirst();
+        assertEquals(0, session.firstAfterLongBreak().forecastObservations());
+        var patterns = new LobbyPatternsEndpoint().analyze(inputs.lobbyPatterns()).overall();
+        assertTrue(patterns.repeatOpponents().assignmentsWithRepeat() > 0);
+        assertEquals(0, patterns.parties().knownPartyAssignments());
+        assertTrue(JSON.valueToTree(result).path("analysisInputs").path("matchShape").path("matches").isArray());
+        var dashboard = JSON.valueToTree(LeagueDashboardReport.from(result));
+        assertEquals(1, dashboard.at("/sample/remakes").asInt());
+        assertEquals(1, dashboard.at("/results/afterTwoLosses/wins").asInt());
+        assertEquals(0, dashboard.at("/sample/rankedRosterObservations").asInt());
+        assertFalse(dashboard.toString().contains("player-uuid"));
+        assertFalse(dashboard.toString().contains("NA1_3"));
+    }
+
+    @Test
+    void usesOnlyFreshOfficialSnapshotsOfTheSameQueueTakenBeforeTheMatch() {
+        serve("/lol/league/v4/entries/by-puuid/player-uuid", exchange -> reply(exchange, 200, """
+                [{"puuid":"player-uuid","queueType":"RANKED_SOLO_5x5","tier":"GOLD","rank":"I"},
+                 {"puuid":"player-uuid","queueType":"RANKED_FLEX_SR","tier":"DIAMOND","rank":"II"}]
+                """));
+        var transport = collector("test-riot-key");
+        var archive = new LeagueRankSnapshots();
+        var clock = Clock.fixed(Instant.ofEpochSecond(WINDOW_START), ZoneOffset.UTC);
+        archive.add(LeagueRankSnapshots.capture(new LeagueRankSnapshots.Request("NA1", 420, List.of("player-uuid")),
+                transport, clock));
+        assertEquals(List.of("na1"), regions);
+        assertEquals("test-riot-key", requests.getFirst().riotToken());
+        assertNull(archive.rankBefore("NA1", 420, "player-uuid", WINDOW_START));
+        assertEquals(16, archive.rankBefore("NA1", 420, "player-uuid", WINDOW_START + 1));
+        assertNull(archive.rankBefore("NA1", 440, "player-uuid", WINDOW_START + 1));
+        assertNull(archive.rankBefore("EUW1", 420, "player-uuid", WINDOW_START + 1));
+        assertNull(archive.rankBefore("NA1", 420, "player-uuid", WINDOW_START + 86_401));
+        archive.add(new LeagueRankSnapshots.Batch("NA1", 420, List.of(
+                new LeagueRankSnapshots.Observation("player-uuid", WINDOW_START + 500, null, null))));
+        assertEquals(16, archive.rankBefore("NA1", 420, "player-uuid", WINDOW_START + 500));
+        assertNull(archive.rankBefore("NA1", 420, "player-uuid", WINDOW_START + 501));
+    }
+
+    @Test
+    void joinsRankSnapshotsIntoLeagueLobbyAndDashboardInputs() {
+        serve(RIOT_IDS, exchange -> reply(exchange, 200, "[\"NA1_1\"]"));
+        serveRanked("NA1_1", WINDOW_START + 100, true, false);
+        var observations = java.util.stream.IntStream.rangeClosed(1, 10).mapToObj(participant ->
+                new LeagueRankSnapshots.Observation(rankedAccount(participant), WINDOW_START,
+                        participant <= 5 ? "GOLD" : "PLATINUM", "IV")).toList();
+        var archive = new LeagueRankSnapshots();
+        archive.add(new LeagueRankSnapshots.Batch("NA1", 420, observations));
+        archive.add(new LeagueRankSnapshots.Batch("NA1", 420, List.of(
+                new LeagueRankSnapshots.Observation("player-uuid", WINDOW_START + 100, "DIAMOND", "I"))));
+        var result = new LeagueRankedCollector(collector("test-riot-key")).collect(new LeagueRankedCollector.Request(
+                "NA1", 420, WINDOW_START - 200, WINDOW_START + 500, List.of("player-uuid"), 2, 0,
+                WINDOW_START + 50, 200L), archive);
+
+        var input = result.analysisInputs().lobbyDifficulty().players().getFirst().matches().getFirst();
+        assertEquals(13, input.playerRank());
+        assertEquals(List.of(13, 13, 13, 13), input.teammateRanks());
+        assertEquals(List.of(17, 17, 17, 17, 17), input.opponentRanks());
+        assertEquals(4.0, result.analysisInputs().patchComparison().matches().getFirst().lobbyRankSpread());
+        assertEquals(1, LeagueDashboardReport.from(result).sample().rankedRosterObservations());
+    }
+
+    @Test
+    void marksCappedSeedCoverageAndKeepsBoundaryMatchesOutOfTheAnalysisInputs() {
+        serve(RIOT_IDS, exchange -> reply(exchange, 200, "[\"NA1_3\",\"NA1_2\",\"NA1_1\"]"));
+        serveRanked("NA1_2", WINDOW_START + 15_000, false, false);
+        serveRanked("NA1_3", WINDOW_START + 20_000, true, false);
+        var result = new LeagueRankedCollector(collector("test-riot-key")).collect(new LeagueRankedCollector.Request(
+                "NA1", 420, WINDOW_START, WINDOW_START + 50_000, List.of("player-uuid"), 2, 0, null, null));
+
+        var seed = result.sample().seeds().getFirst();
+        assertTrue(seed.truncated());
+        assertEquals(WINDOW_START + 15_001, seed.observedStartInclusive());
+        assertEquals(2, seed.history().matches().size());
+        assertEquals(List.of("NA1_3"), result.analysisInputs().streakBaseline().histories().getFirst().matches()
+                .stream().map(Match::id).toList());
+        assertEquals(seed.observedStartInclusive(), result.analysisInputs().returnTiming().getFirst().horizons()
+                .getFirst().coverage().getFirst().startedAtEpochSeconds());
+        assertNull(result.analysisInputs().patchComparison());
+        assertEquals(3, requests.size());
     }
 
     @Test
@@ -162,6 +302,48 @@ class MatchImportTest {
                   {"puuid":"player-uuid","win":%b,"gameEndedInEarlySurrender":false}
                 ]}}
                 """.formatted(id, timestamp, remake, win);
+    }
+
+    private void serveRanked(String id, long start, boolean team0Wins, boolean remake) {
+        var match = JSON.createObjectNode();
+        match.putObject("metadata").put("matchId", id);
+        var info = match.putObject("info").put("queueId", 420).put("gameStartTimestamp", start * 1_000)
+                .put("gameEndTimestamp", (start + 1_300) * 1_000).put("gameDuration", 1_190)
+                .put("gameVersion", start < WINDOW_START + WEEK ? "15.23.12.34" : "16.1.12.34");
+        var players = info.putArray("participants");
+        for (int participant = 1; participant <= 10; participant++) {
+            boolean team0 = participant <= 5;
+            players.addObject().put("puuid", rankedAccount(participant)).put("teamId", team0 ? 100 : 200)
+                    .put("participantId", participant).put("win", team0 == team0Wins)
+                    .put("timePlayed", 1_200).put("gameEndedInEarlySurrender", remake);
+        }
+        serve("/lol/match/v5/matches/" + id, exchange -> reply(exchange, 200, match.toString()));
+    }
+
+    private static String timeline(String id) {
+        var timeline = JSON.createObjectNode();
+        timeline.putObject("metadata").put("matchId", id);
+        var info = timeline.putObject("info");
+        var players = info.putArray("participants");
+        for (int participant = 1; participant <= 10; participant++) {
+            players.addObject().put("participantId", participant).put("puuid", rankedAccount(participant));
+        }
+        var frames = info.putArray("frames");
+        for (long time : List.of(600_300L, 900_700L)) {
+            var frame = frames.addObject().put("timestamp", time).putObject("participantFrames");
+            for (int participant = 1; participant <= 10; participant++) {
+                frame.putObject(Integer.toString(participant)).put("totalGold", participant <= 5 ? 2_000 : 4_000);
+            }
+        }
+        return timeline.toString();
+    }
+
+    private static String rankedAccount(int participant) {
+        return switch (participant) {
+            case 1 -> "player-uuid";
+            case 6 -> "z-uuid";
+            default -> "participant-" + participant;
+        };
     }
 
     private record HttpRequest(String path, String query, String riotToken, String deadlockKey) {}

@@ -51,7 +51,7 @@ The shared `AnalysisApiHandler` consumes API Gateway HTTP API payload format 2.0
 | `player-lookup` | `{ "steamId": "76561197960265770" }` with a SteamID64, numeric Steam account ID, `[U:1:…]` ID, Steam Community profile link, or custom profile name. | Up to 20 recent observed Deadlock matches and their per-queue streak analysis. |
 | `return-timing` | `matches` with `id`, `startedAtEpochSeconds`, `endedAtEpochSeconds`, and `outcome`. `coverage` lists observation intervals with `startedAtEpochSeconds` and `endedAtEpochSeconds`. Supply the observed matches across queues for one player. Optional `followUpMinutes` accepts 30, 120, or 480 (default). | Return rates after wins and losses, timed from match end, with eligible, returned, and censored counts and evidence IDs. Rates use the selected follow-up horizon. |
 | `teammate-luck` | `lobbies` with `matchId`, `queueId`, `teamSize`, optional `afterTwoLosses`, and `teammates` and `opponents` arrays of `{ "wins": 3, "games": 5 }` records. Teammates exclude the focal player. Use prior matches in the same queue. Optional `priorGames` shrinks sparse records toward 50% and defaults to zero. | Per-lobby and per-queue gaps between teammate and opponent historical win rates. Reports excluded lobbies and compares the two streak cohorts when supplied. |
-| `lobby-difficulty` | `players`, each with a `playerId` and `matches` containing `id`, `startedAtEpochSeconds`, `patch`, `outcome`, `playerRank`, `teammateRanks`, and `opponentRanks`. Supply one queue and a consistent pre-match rank scale. | Teammate rank, opponent rank and lobby rank spread after two or more losses. Compares histories within the same player, focal rank, patch and UTC hour of day. |
+| `lobby-difficulty` | `players`, each with a `playerId` and `matches` containing `id`, `startedAtEpochSeconds`, `patch`, `outcome`, `playerRank`, `teammateRanks`, and `opponentRanks`. Supply one queue and a consistent pre-match rank scale. `teamSize` defaults to 6 and is 5 for League. | Teammate rank, opponent rank and lobby rank spread after two or more losses. Compares histories within the same player, focal rank, patch and UTC hour of day. |
 | `streak-baseline` | `histories` as an array of normalized `MatchHistory` objects. Optional `minimumRunLength` and `simulations` default to 5 and 500. | Observed versus simulated win, loss and alternating runs, preserving each player's scored outcome totals within a queue. |
 | `match-shape` | `thresholds` with `stompFromSeconds`, `stompToSeconds`, `stompLeadShare`, `comebackAtSeconds`, `comebackLeadShare`, and `earlyExitCutoffSeconds`. Each `matches` record has `matchId`, `queueId`, `durationSeconds`, optional `winner` (`TEAM0` or `TEAM1`), `checkpoints` with `elapsedSeconds` and both team scores, `expectedTeamSize`, and `team0AbandonSeconds` and `team1AbandonSeconds` arrays. | Sustained leads by the eventual winner, wins after a qualifying deficit, and early exits, with separate denominators and missing-data counts. An abandon time of zero means the player stayed. |
 | `patch-comparison` | `patchAtEpochSeconds`, `windowSeconds` on each side of the patch, and `matches` with `id`, `queueId`, `startedAtEpochSeconds`, and available `lobbyRankSpread`, `favoriteWinProbability` (0.5–1), or paired `returnEligible` and `returned` counts. Use the same return horizon on both sides. | Before/after differences by queue, standardized over UTC hours of the week with observations in both periods for that metric. A short window may have no overlap. |
@@ -105,6 +105,51 @@ The aggregate also reports win rates by prior win streak and by match number wit
 The **Matchmaking patterns** cards use up to 200 players per preset with at least three scored ranked matches. The collector selects them deterministically, enriches their matches in batches, and includes separate evidence counts on each card. The net-worth timeline uses up to 144 sampled matches per preset and reports rates at the provider's 9- and 15-minute checkpoints. Return timing measures observed ranked starts after the previous match ends, at 30 minutes, 2 hours, and 8 hours. Teammate luck uses up to 10 older, completed matches per roster member and smooths their win rates toward 50%. Expected win rates use earlier completed matches with similar pre-match team rank gaps. They are retrospective estimates for the observed sample.
 
 The patch comparison samples up to eight matches per UTC hour on either side, with symmetric windows of up to seven days. It matches UTC hours of the week across both periods and shows unavailable estimates when the observations lack overlap. Party-size rates require verified party data and remain unavailable in this collection. The published snapshot contains aggregates without player or match IDs.
+
+## Collect a ranked League of Legends sample
+
+Set `RIOT_API_KEY` in the process environment and pass a JSON request to the packaged collector.
+
+```powershell
+java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.collect.LeagueRankedCollector league-sample-request.json > league-sample.json
+```
+
+```json
+{
+  "platform": "NA1",
+  "queueId": 420,
+  "startInclusive": 1796083200,
+  "endExclusive": 1796169600,
+  "seedPuuids": ["replace-with-a-riot-puuid"],
+  "matchesPerSeed": 20,
+  "maxTimelines": 10
+}
+```
+
+The collector queries one platform and queue per sample. Use `420` for Ranked Solo/Duo or `440` for Ranked Flex. Times are Unix seconds. Each request accepts up to 20 distinct seeds, up to 99 matches per seed, and up to 50 timeline requests. Each seed adds one Match-V5 listing request, each unique selected match adds one detail request, and each selected timeline adds one request. The collector shares Riot HTTP 429 handling with the existing lookup importer. This is a sample of matches attached to the supplied seeds.
+
+The output includes the normalized sample and `analysisInputs` matching the eight POST request contracts. For patch comparisons, supply `patchAtEpochSeconds` and `patchWindowSeconds` so both sides fit inside the collection window. Match details supply the patch label, win or loss, five-player rosters, and play duration. Remakes and aborted results are unscored. The highest participant play time supplies match end when available, and match-level fields provide a fallback. Team gold uses timeline frames within 10 seconds of the 10- and 15-minute checkpoints. Timeline coverage counts matches with at least one usable checkpoint.
+
+When a seed hits the listing cap, analyses that need its history use the observed suffix after the oldest fetched second. The session input uses the latest covered start shared by the included seeds. Return timing measures starts in the selected queue and needs an observed follow-up window and usable match times. Teammate luck uses earlier completed matches present in the collected sample. The raw JSON contains seed and roster PUUIDs for submitting analysis inputs, so treat it as local working data.
+
+To generate an aggregate-only report, run the collector in dashboard mode, then open the local preview and select **Analysis → League of Legends**. Choose the generated JSON file. The page reads it in the browser.
+
+```powershell
+java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.collect.LeagueRankedCollector --dashboard league-sample-request.json > league-report.json
+```
+
+To collect rank evidence for future matches, create a rank request with one platform, queue, and up to 50 PUUIDs. Capture it periodically with League-V4. Each successful capture writes a separate file in the same directory. Pass that directory as the final argument when generating a dashboard report.
+
+```json
+{"platform":"NA1","queueId":420,"puuids":["replace-with-a-riot-puuid"]}
+```
+
+```powershell
+java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.collect.LeagueRankSnapshots league-rank-request.json league-rank-archive
+java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.collect.LeagueRankedCollector --dashboard league-sample-request.json league-rank-archive > league-report.json
+```
+
+Rank comparisons require snapshots for all ten players in the match's platform and queue. Each player's latest observation must predate the match start and be at most 24 hours old. An unranked observation leaves that player's rank unknown. This collection has no verified party membership, exact abandon times, or pre-match win forecasts. The dashboard reports Riot-flagged remakes separately.
 
 ## Streak outcome analysis
 

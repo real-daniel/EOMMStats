@@ -15,15 +15,20 @@ const sampleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const number = new Intl.NumberFormat();
 const points = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const preset = document.querySelector('#sample-preset');
+const sampleGame = document.querySelector('#sample-game');
+const leagueFile = document.querySelector('#league-report-file');
+const leagueStatus = document.querySelector('#league-report-status');
 const sampleUpdated = document.querySelector('#sample-updated');
 let refreshTimer;
 let rollingReport;
+let leagueReport;
 let activeView;
 
 const queueNames = new Map([
   ['1:1', 'Standard'], ['1:4', 'Ranked'], ['4:1', 'Street Brawl'],
   ['1:2', 'Private lobby'], ['1:3', 'Co-op bots'], ['1:7', 'Hero Labs'],
   ['1:8', 'New-player placement'],
+  ['420', 'Ranked Solo/Duo'], ['440', 'Ranked Flex'],
 ]);
 const outcomeNames = { WIN: 'Win', LOSS: 'Loss', OTHER: 'Unscored' };
 
@@ -92,10 +97,13 @@ function showLookup({ history, streakOutcomes, matchLimit }) {
   message(status, `Loaded ${history.matches.length} matches. Results are below.`);
 }
 
-function renderBenchmark({ sample, results: benchmark, analyses, matchmaking }) {
+function renderBenchmark({ sample, results: benchmark, analyses, matchmaking, game }) {
+  const league = game === 'LEAGUE_OF_LEGENDS';
   const dateRange = date.formatRange(new Date(sample.startInclusive), new Date(sample.endExclusive));
-  document.querySelector('#benchmark-sample').textContent =
-    `${dateRange} · ${number.format(sample.normalizedMatches)} ranked matches · ${number.format(sample.distinctPlayers)} players`;
+  const summary = `${dateRange} · ${number.format(sample.normalizedMatches)} ranked matches · ${number.format(sample.distinctPlayers)}`;
+  document.querySelector('#benchmark-sample').textContent = league
+    ? `${sample.platform} · ${queueName(sample.queueId)} · ${summary} seed players`
+    : `${summary} players`;
   const groups = [
     ['After two losses', benchmark.afterTwoLosses, 'streak'],
     ['Other histories', benchmark.otherHistories, 'comparison'],
@@ -126,7 +134,7 @@ function renderBenchmark({ sample, results: benchmark, analyses, matchmaking }) 
     }));
   }
   showAdditionalAnalyses(analyses);
-  showMatchmaking(matchmaking);
+  showMatchmaking(matchmaking, league ? sample : null);
 }
 
 function renderRates(section, results, groups, action, detail) {
@@ -199,7 +207,7 @@ function analysisCard(title, columns, rows, detail) {
   return card;
 }
 
-function showMatchmaking(data) {
+function showMatchmaking(data, leagueSample) {
   const section = document.querySelector('#matchmaking');
   if (!data) {
     document.querySelector('#matchmaking-cards').replaceChildren();
@@ -212,12 +220,13 @@ function showMatchmaking(data) {
   const pp = (value) => value == null ? '—' : points.format(value * 100) + ' pp';
   const signed = (value) => value == null ? '—' : points.format(value);
   const rate = (events, eligible) => eligible ? pct(events / eligible) + ' (' + num(eligible) + ')' : '—';
-  const queue = (result) => result?.queues.find((item) => item.queueId === '1:4');
+  const queue = (result) => result?.queues.find((item) => item.queueId === (leagueSample?.queueId ?? '1:4'));
   const { coverage, lobbyDifficulty, teammateLuck, streakBaseline, returnTiming,
     matchShape, patchComparison, sessionMatchmaking, lobbyPatterns } = data;
   let sample = num(coverage.panelPlayers) + ' sampled players · ' + num(coverage.playerMatches)
     + ' player-matches · ' + num(coverage.completeRosterObservations) + ' with a full roster';
   if (coverage.failedEnrichmentBatches) sample += ' · Some provider requests failed';
+  if (leagueSample?.cappedHistories) sample += ' · ' + num(leagueSample.cappedHistories) + ' histories reached the match cap';
   document.querySelector('#matchmaking-coverage').textContent = sample;
   const cards = [];
 
@@ -226,7 +235,9 @@ function showMatchmaking(data) {
     ['Mean opponent rank', lobbyDifficulty.opponentMeanRank],
     ['Lobby rank spread', lobbyDifficulty.lobbyRankSpread],
   ].map(([label, metric]) => [label, num(metric.afterTwoLosses), num(metric.otherHistories), signed(metric.difference)]),
-  num(lobbyDifficulty.comparablePlayers) + ' players had comparable observations at the same displayed rank, patch and UTC hour. One rank sub-tier counts as one step.'));
+  num(lobbyDifficulty.comparablePlayers) + ' players had comparable observations at the same displayed rank, patch and UTC hour. '
+    + (leagueSample ? num(leagueSample.rankedRosterObservations) + ' player-matches had pre-match ranks for the full lobby.'
+      : 'One rank sub-tier counts as one step.')));
 
   const luck = teammateLuck.cohortComparisons[0];
   cards.push(analysisCard('Teammate luck', ['Focal player history', 'Ally − opponent win rate', 'Comparable'], [
@@ -253,19 +264,27 @@ function showMatchmaking(data) {
 
   const shape = matchShape.overall;
   const thresholds = matchShape.thresholds;
-  cards.push(analysisCard('Stomps, comebacks and early exits', ['Outcome', 'Rate', 'Eligible'], [
+  const shapeRows = [
     ['Stomp', shape.stomps.rate, shape.stomps.eligibleMatches],
     ['Comeback', shape.comebacks.rate, shape.comebacks.eligibleMatches],
-    ['Abandon within 5 min', shape.earlyExits.rate, shape.earlyExits.eligibleMatches],
-  ].map(([label, value, count]) => [label, pct(value), num(count)]),
-  num(shape.observedMatches) + ' of ' + num(coverage.selectedTimelineMatches) + ' sampled matches had metadata. Stomps require a share gap of '
-    + pct(thresholds.stompLeadShare) + ' at 9 and 15 min. Comebacks are wins after a deficit of '
-    + pct(thresholds.comebackLeadShare) + ' at 9 min.'));
+    leagueSample ? ['Remake', leagueSample.normalizedMatches ? leagueSample.remakes / leagueSample.normalizedMatches : null,
+      leagueSample.normalizedMatches] : ['Abandon within 5 min', shape.earlyExits.rate, shape.earlyExits.eligibleMatches],
+  ];
+  const shapeCoverage = leagueSample ? num(leagueSample.usableTimelines) + ' of ' + num(coverage.selectedTimelineMatches)
+    + ' requested gold timelines had a usable checkpoint. '
+    : num(shape.observedMatches) + ' of ' + num(coverage.selectedTimelineMatches) + ' sampled matches had metadata. ';
+  cards.push(analysisCard(leagueSample ? 'Stomps, comebacks and remakes' : 'Stomps, comebacks and early exits',
+    ['Outcome', 'Rate', 'Eligible'], shapeRows.map(([label, value, count]) => [label, pct(value), num(count)]),
+    shapeCoverage + 'Stomps require a share gap of ' + pct(thresholds.stompLeadShare)
+    + ' at ' + thresholds.stompFromSeconds / 60 + ' and ' + thresholds.stompToSeconds / 60
+    + ' min. Comebacks are wins after a deficit of ' + pct(thresholds.comebackLeadShare)
+    + ' at ' + thresholds.comebackAtSeconds / 60 + ' min.'));
 
   const patch = queue(patchComparison);
   const patchDates = patchComparison && date.formatRange(new Date(patchComparison.beforeStartInclusive * 1000),
     new Date(patchComparison.afterEndExclusive * 1000));
-  cards.push(analysisCard('Before and after the latest patch', ['Metric', 'Before', 'After', 'Change'],
+  cards.push(analysisCard(leagueSample ? 'Before and after the selected patch' : 'Before and after the latest patch',
+    ['Metric', 'Before', 'After', 'Change'],
     patch ? [
       ['Lobby rank spread', patch.lobbyRankSpread, num, signed],
       ['Estimated favorite win chance', patch.favoriteWinProbability, pct, pp],
@@ -274,7 +293,8 @@ function showMatchmaking(data) {
       label, display(metric.before), display(metric.after), change(metric.change),
     ]) : [], patchDates ? patchDates + ' · Compares equal windows using shared UTC weekday and hour. '
       + num(patch?.beforeMatches) + ' sampled before, ' + num(patch?.afterMatches) + ' after.'
-      : 'Uses up to seven days on each side when a patch and its surrounding matches are available.'));
+      : leagueSample ? 'Include a patch timestamp and equal comparison windows in the collection request.'
+        : 'Uses up to seven days on each side when a patch and its surrounding matches are available.'));
 
   const session = queue(sessionMatchmaking);
   const reference = session ? [
@@ -286,7 +306,8 @@ function showMatchmaking(data) {
     reference.map(([label, group]) => [label, rate(group.wins, group.scoredMatches),
       group.averageExpectedWinProbability == null ? '—'
         : pct(group.averageExpectedWinProbability) + ' (' + num(group.forecastObservations) + ')']),
-    'Sessions use a 90-minute gap. Expected win rates use rank differences and earlier completed matches. '
+    'Sessions use a 90-minute gap. ' + (leagueSample ? 'Expected win rates are unavailable in this report. '
+      : 'Expected win rates use rank differences and earlier completed matches. ')
       + 'Short windows may lack the lookback to identify a 24-hour break.'));
 
   const lobby = queue(lobbyPatterns);
@@ -318,16 +339,26 @@ function selectView() {
   }
   clearTimeout(refreshTimer);
   if (view === 'analysis') {
+    renderSelectedPreset();
     getRollingReport();
   }
 }
 
 function renderSelectedPreset() {
-  const result = rollingReport?.snapshots[preset.value];
   for (const id of ['benchmark', 'streak-lengths', 'win-streaks', 'session-position', 'next-match', 'matchmaking']) {
     document.getElementById(id).hidden = true;
   }
+  const league = sampleGame.value === 'league';
+  document.querySelector('#deadlock-sample-controls').hidden = league;
+  document.querySelector('#league-sample-controls').hidden = !league;
+  if (league) {
+    if (leagueReport) renderBenchmark(leagueReport);
+    else document.querySelector('#benchmark-sample').textContent = 'Open a League ranked report to see the results.';
+    return;
+  }
+  const result = rollingReport?.snapshots[preset.value];
   if (!rollingReport) {
+    document.querySelector('#benchmark-sample').textContent = '';
     sampleUpdated.textContent = 'Waiting for the first ranked snapshot.';
     return;
   }
@@ -365,6 +396,33 @@ async function getRollingReport() {
 }
 
 preset.addEventListener('change', renderSelectedPreset);
+sampleGame.addEventListener('change', renderSelectedPreset);
+leagueFile.addEventListener('change', async () => {
+  const file = leagueFile.files[0];
+  if (!file) return;
+  const previous = leagueReport;
+  try {
+    if (file.size > 262144) throw new Error('Report too large');
+    const report = JSON.parse(await file.text());
+    if (leagueFile.files[0] !== file) return;
+    if (sampleGame.value !== 'league') {
+      leagueFile.value = '';
+      return;
+    }
+    if (report.game !== 'LEAGUE_OF_LEGENDS' || !report.sample || !report.results || !report.matchmaking) {
+      throw new Error('Unexpected report format');
+    }
+    leagueReport = report;
+    renderSelectedPreset();
+    leagueStatus.textContent = `Loaded ${file.name}. The file stays in your browser.`;
+  } catch {
+    if (leagueFile.files[0] !== file) return;
+    leagueReport = previous;
+    renderSelectedPreset();
+    leagueFile.value = '';
+    leagueStatus.textContent = 'Could not open this file. Choose a JSON report generated with --dashboard.';
+  }
+});
 
 window.addEventListener('hashchange', selectView);
 selectView();

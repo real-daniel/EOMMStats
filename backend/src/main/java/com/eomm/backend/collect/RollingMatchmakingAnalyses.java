@@ -138,7 +138,7 @@ final class RollingMatchmakingAnalyses {
                 new Coverage(panel.size(), observations, rosterObservations, timed.size(), shapeIds.size(),
                         evidence.failedBatches()),
                 new LobbyDifficultyEndpoint().analyze(new LobbyDifficultyEndpoint.Request(difficulty)),
-                teammateLuck(luck),
+                teammateLuck(new TeammateLuckEndpoint.Request(List.copyOf(luck.values()), PRIOR_GAMES)),
                 panel.isEmpty() ? null : new StreakBaselineEndpoint().analyze(
                         new StreakBaselineEndpoint.Request(panel, 3, 300)),
                 returnTiming(timed, start, end),
@@ -186,9 +186,8 @@ final class RollingMatchmakingAnalyses {
         }).toList();
     }
 
-    private static Luck teammateLuck(Map<String, TeammateLuckEndpoint.Lobby> lobbies) {
-        var report = new TeammateLuckEndpoint().analyze(
-                new TeammateLuckEndpoint.Request(List.copyOf(lobbies.values()), PRIOR_GAMES));
+    static Luck teammateLuck(TeammateLuckEndpoint.Request input) {
+        var report = new TeammateLuckEndpoint().analyze(input);
         var queue = report.queues().isEmpty() ? null : report.queues().getFirst();
         return new Luck(report.priorGames(), queue == null ? 0 : queue.matches(),
                 queue == null ? 0 : queue.comparableMatches(), queue == null ? null : queue.meanWinRateGap(),
@@ -199,23 +198,28 @@ final class RollingMatchmakingAnalyses {
                                                     long start, long end) {
         var horizons = new ArrayList<ReturnHorizon>();
         var coverage = List.of(new ReturnTimingEndpoint.CoverageWindow(start, end));
-        var endpoint = new ReturnTimingEndpoint();
         for (int minutes : List.of(30, 120, 480)) {
-            int winEligible = 0, winReturned = 0, winCensored = 0;
-            int lossEligible = 0, lossReturned = 0, lossCensored = 0;
-            for (var matches : histories) {
-                var report = endpoint.analyze(new ReturnTimingEndpoint.Request(matches, coverage, minutes));
-                winEligible += report.afterWin().eligibleMatches();
-                winReturned += report.afterWin().returnedMatches();
-                winCensored += report.afterWin().censoredMatches();
-                lossEligible += report.afterLoss().eligibleMatches();
-                lossReturned += report.afterLoss().returnedMatches();
-                lossCensored += report.afterLoss().censoredMatches();
-            }
-            horizons.add(new ReturnHorizon(minutes, new Returns(winEligible, winReturned, winCensored),
-                    new Returns(lossEligible, lossReturned, lossCensored)));
+            horizons.add(aggregateReturns(minutes, histories.stream()
+                    .map(matches -> new ReturnTimingEndpoint.Request(matches, coverage, minutes)).toList()));
         }
         return horizons;
+    }
+
+    static ReturnHorizon aggregateReturns(int minutes, List<ReturnTimingEndpoint.Request> requests) {
+        var endpoint = new ReturnTimingEndpoint();
+        int winEligible = 0, winReturned = 0, winCensored = 0;
+        int lossEligible = 0, lossReturned = 0, lossCensored = 0;
+        for (var request : requests) {
+            var report = endpoint.analyze(request);
+            winEligible += report.afterWin().eligibleMatches();
+            winReturned += report.afterWin().returnedMatches();
+            winCensored += report.afterWin().censoredMatches();
+            lossEligible += report.afterLoss().eligibleMatches();
+            lossReturned += report.afterLoss().returnedMatches();
+            lossCensored += report.afterLoss().censoredMatches();
+        }
+        return new ReturnHorizon(minutes, new Returns(winEligible, winReturned, winCensored),
+                new Returns(lossEligible, lossReturned, lossCensored));
     }
 
     private Double forecast(Roster roster) {

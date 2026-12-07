@@ -1,5 +1,6 @@
 package com.eomm.backend.analyze;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
@@ -10,8 +11,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.function.Predicate;
 
-/** Reads the latest aggregate snapshot from the private match-data bucket. */
+/** Reads the latest published game snapshots from private S3. */
 final class PublishedBenchmark {
     static final String PREFIX = "cohorts/deadlock/ranked/";
     static final String KEY = PREFIX + "latest/benchmark.json";
@@ -25,27 +27,36 @@ final class PublishedBenchmark {
     private PublishedBenchmark() {}
 
     static AnalysisApiHandler.Response load() {
-        return load(KEY, false);
+        return load(System.getenv("BENCHMARK_BUCKET"), KEY, MAX_BYTES, PublishedBenchmark::hasResults);
     }
 
     static AnalysisApiHandler.Response loadRolling() {
-        return load(PREFIX + "rolling/snapshots/latest.json", true);
+        return load(System.getenv("BENCHMARK_BUCKET"), PREFIX + "rolling/snapshots/latest.json",
+                MAX_ROLLING_BYTES, data -> data.path("snapshots").isObject());
     }
 
-    private static AnalysisApiHandler.Response load(String key, boolean rolling) {
-        String bucket = System.getenv("BENCHMARK_BUCKET");
+    static AnalysisApiHandler.Response loadLeague() {
+        return load(System.getenv("LEAGUE_REPORT_BUCKET"), "analyses/league/latest.json", MAX_ROLLING_BYTES,
+                data -> hasResults(data) && "LEAGUE_OF_LEGENDS".equals(data.path("game").asText())
+                        && data.path("matchmaking").isObject());
+    }
+
+    private static boolean hasResults(JsonNode data) {
+        return data.path("sample").isObject() && data.path("results").isObject();
+    }
+
+    private static AnalysisApiHandler.Response load(String bucket, String key, int maxBytes,
+                                                    Predicate<JsonNode> valid) {
         if (bucket == null || bucket.isBlank()) {
             return status(404, "{\"error\":\"Ranked benchmark is not published\"}");
         }
         try (var stream = s3().getObject(request -> request.bucket(bucket).key(key))) {
-            int maxBytes = rolling ? MAX_ROLLING_BYTES : MAX_BYTES;
             byte[] object = stream.readNBytes(maxBytes + 1);
             if (object.length > maxBytes) {
                 throw new IOException("Benchmark exceeds its size limit");
             }
             var data = JSON.readTree(object);
-            if (data == null || (rolling ? !data.path("snapshots").isObject()
-                    : !data.path("sample").isObject() || !data.path("results").isObject())) {
+            if (data == null || !valid.test(data)) {
                 throw new IOException("Invalid benchmark document");
             }
             return status(200, new String(object, StandardCharsets.UTF_8));

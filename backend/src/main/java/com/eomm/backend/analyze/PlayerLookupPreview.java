@@ -44,6 +44,9 @@ final class PlayerLookupPreview {
         if ("rolling-benchmarks.json".equals(filename)) {
             return PublishedBenchmark.loadRolling();
         }
+        if ("league-benchmark.json".equals(filename)) {
+            return PublishedBenchmark.loadLeague();
+        }
         String contentType = CONTENT_TYPES.get(filename);
         if (contentType != null) {
             try (var resource = PlayerLookupPreview.class.getResourceAsStream("/player-lookup/" + filename)) {

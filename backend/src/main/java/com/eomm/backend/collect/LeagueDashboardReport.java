@@ -14,8 +14,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** Aggregate-only file that can be opened in the Analysis tab. */
-record LeagueDashboardReport(String game, Sample sample, RankedStreakBenchmark.Report results,
+/** Aggregate-only snapshot for the Analysis tab. */
+record LeagueDashboardReport(String game, String publishedAt, Sample sample, RankedStreakBenchmark.Report results,
                              RollingMatchmakingAnalyses.Report matchmaking) {
     record Sample(String platform, String queueId, String startInclusive, String endExclusive, int normalizedMatches,
                   int distinctPlayers, long cappedHistories, long remakes, long rankedRosterObservations,
@@ -59,7 +59,7 @@ record LeagueDashboardReport(String game, Sample sample, RankedStreakBenchmark.R
                 source.seeds().stream().filter(LeagueRankedSample.SeedHistory::truncated).count(),
                 source.matches().stream().filter(LeagueRankedSample.ObservedMatch::remake).count(),
                 lobbyPatterns.overall().rankSpread().observedAssignments(), source.availableTimelines());
-        return new LeagueDashboardReport("LEAGUE_OF_LEGENDS", sample,
+        return new LeagueDashboardReport("LEAGUE_OF_LEGENDS", Instant.now().toString(), sample,
                 new RankedStreakBenchmark().analyze(histories, source.queueId()), matchmaking);
     }
 }

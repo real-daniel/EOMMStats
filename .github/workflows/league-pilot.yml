@@ -80,5 +80,10 @@ jobs:
             --content-type application/json --body league-report.json >/dev/null
           stored_bytes=$(aws s3api head-object --bucket "$bucket" --key "$key" --query ContentLength --output text)
           test "$stored_bytes" -eq "$(wc -c < league-report.json)"
-          printf 'League report saved to private S3: [league-report.json](https://s3.console.aws.amazon.com/s3/object/%s?region=%s&prefix=%s)\n' \
+          latest="analyses/league/latest.json"
+          aws s3api put-object --bucket "$bucket" --key "$latest" \
+            --content-type application/json --body league-report.json >/dev/null
+          stored_bytes=$(aws s3api head-object --bucket "$bucket" --key "$latest" --query ContentLength --output text)
+          test "$stored_bytes" -eq "$(wc -c < league-report.json)"
+          printf 'Published the latest League report. [Download this run](https://s3.console.aws.amazon.com/s3/object/%s?region=%s&prefix=%s)\n' \
             "$bucket" "$AWS_REGION" "$key" >> "$GITHUB_STEP_SUMMARY"

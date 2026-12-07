@@ -31,7 +31,6 @@ button, input, select { font: inherit; }
 .preset-form { margin-top: 1.2rem; padding: 1rem 1.15rem; }
 .preset-form label { margin-right: 0.5rem; font-weight: 650; }
 .sample-controls { margin-top: 0.75rem; }
-.sample-controls input[type="file"] { max-width: 100%; }
 .analysis-card { margin-top: 1.2rem; padding: clamp(1rem, 3vw, 1.5rem); }
 #matchmaking { margin-top: 2rem; }
 .matchmaking-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 1rem; margin-top: 1rem; }

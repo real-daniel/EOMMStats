@@ -132,10 +132,11 @@ The output includes the normalized sample and `analysisInputs` matching the eigh
 
 When a seed hits the listing cap, analyses that need its history use the observed suffix after the oldest fetched second. The session input uses the latest covered start shared by the included seeds. Return timing measures starts in the selected queue and needs an observed follow-up window and usable match times. Teammate luck uses earlier completed matches present in the collected sample. The raw JSON contains seed and roster PUUIDs for submitting analysis inputs, so treat it as local working data.
 
-To generate an aggregate-only report, run the collector in dashboard mode, then open the local preview and select **Analysis → League of Legends**. Choose the generated JSON file. The page reads it in the browser.
+To show a League report in the local preview, generate the aggregate in dashboard mode and pass its path as the third argument to the preview server. Use `-` for the second argument to start without a Deadlock snapshot. The Analysis tab loads the report automatically when you select **League of Legends**.
 
 ```powershell
 java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.collect.LeagueRankedCollector --dashboard league-sample-request.json > league-report.json
+java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.web.PlayerLookupApp 8080 - league-report.json
 ```
 
 To collect rank evidence for future matches, create a rank request with one platform, queue, and up to 50 PUUIDs. Capture it periodically with League-V4. Each successful capture writes a separate file in the same directory. Pass that directory as the final argument when generating a dashboard report.
@@ -155,7 +156,7 @@ Rank comparisons require snapshots for all ten players in the match's platform a
 
 Add the Riot key to the repository's Actions secrets under `RIOT_API_KEY`. Run **Collect League ranked pilot** from the Actions tab and pick NA1 or EUW1 and the ranked queue. It samples up to five active players from the first Gold II ladder page, with up to 12 matches per player from the prior seven days and up to eight timelines. This verifies the collector on a small convenience sample.
 
-Download `league-report.json` from the private S3 link in the workflow summary, then open **Analysis → League of Legends** in the app and select the file. The workflow publishes only the aggregate report. It starts manually so a development key can be refreshed before a run.
+After a successful run, the workflow publishes the latest aggregate to the private artifact bucket at `analyses/league/latest.json`. The hosted **Analysis → League of Legends** view loads it automatically. The run summary also links to that run's archived report. Collection starts manually so a development key can be refreshed before a run.
 
 ## Streak outcome analysis
 

@@ -187,6 +187,7 @@ Resources:
                 Resource:
                   - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/latest/benchmark.json'
                   - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/rolling/snapshots/latest.json'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${AnalysisArtifactBucket}/analyses/league/latest.json'
         - !If
           - LookupPreviewEnabled
           - PolicyName: RequestRankedSampleRefresh
@@ -205,8 +206,8 @@ Resources:
     Type: AWS::Lambda::Function
     Metadata:
       com.aws.cloudformation.Context:
-        why: Runs Java analytics and serves the optional development lookup page.
-        must: The preview receives a credential digest only. Analysis routes continue to use IAM.
+        why: Runs Java analytics and serves the optional development preview and published game snapshots.
+        must: The preview receives a credential digest only. League access is limited to the latest aggregate report.
     Properties:
       FunctionName: !Sub '${AWS::StackName}-analysis'
       Runtime: java21
@@ -218,6 +219,7 @@ Resources:
         Variables:
           LOOKUP_PREVIEW_AUTH_SHA256: !Ref LookupPreviewAuthSha256
           BENCHMARK_BUCKET: !Ref MatchData
+          LEAGUE_REPORT_BUCKET: !Ref AnalysisArtifactBucket
           SAMPLE_REFRESH_FUNCTION: !If [LookupPreviewEnabled, !Sub '${AWS::StackName}-sample-refresh', '']
       Code:
         S3Bucket: !Ref AnalysisArtifactBucket

@@ -24,14 +24,17 @@ public final class PlayerLookupApp {
     private static final JsonMapper JSON = new JsonMapper();
     private final AnalysisApiHandler api = new AnalysisApiHandler();
     private final Path benchmarkFile;
+    private final Path leagueBenchmarkFile;
 
-    private PlayerLookupApp(Path benchmarkFile) {
+    private PlayerLookupApp(Path benchmarkFile, Path leagueBenchmarkFile) {
         this.benchmarkFile = benchmarkFile;
+        this.leagueBenchmarkFile = leagueBenchmarkFile;
     }
 
     public static void main(String[] args) throws IOException {
         int port = args.length == 0 ? 8080 : Integer.parseInt(args[0]);
-        var app = new PlayerLookupApp(args.length < 2 ? null : Path.of(args[1]));
+        var app = new PlayerLookupApp(args.length < 2 || "-".equals(args[1]) ? null : Path.of(args[1]),
+                args.length < 3 ? null : Path.of(args[2]));
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         server.createContext("/", app::handle);
         server.setExecutor(Executors.newFixedThreadPool(4));
@@ -50,21 +53,22 @@ public final class PlayerLookupApp {
                 case "/", "/index.html" -> serve(exchange, "index.html", "text/html; charset=utf-8");
                 case "/lookup.css" -> serve(exchange, "lookup.css", "text/css; charset=utf-8");
                 case "/lookup.js" -> serve(exchange, "lookup.js", "text/javascript; charset=utf-8");
-                case "/benchmark.json", "/rolling-benchmarks.json" -> serveBenchmark(exchange);
+                case "/benchmark.json", "/rolling-benchmarks.json" -> serveBenchmark(exchange, benchmarkFile);
+                case "/league-benchmark.json" -> serveBenchmark(exchange, leagueBenchmarkFile);
                 default -> error(exchange, 404, "Page not found");
             }
         }
     }
 
-    private void serveBenchmark(HttpExchange exchange) throws IOException {
+    private void serveBenchmark(HttpExchange exchange, Path file) throws IOException {
         if (!methodAllowed(exchange, "GET")) {
             return;
         }
-        if (benchmarkFile == null || !Files.isRegularFile(benchmarkFile)) {
+        if (file == null || !Files.isRegularFile(file)) {
             error(exchange, 404, "Ranked benchmark is not available");
             return;
         }
-        send(exchange, 200, "application/json; charset=utf-8", Files.readAllBytes(benchmarkFile));
+        send(exchange, 200, "application/json; charset=utf-8", Files.readAllBytes(file));
     }
 
     private void lookup(HttpExchange exchange) throws IOException {

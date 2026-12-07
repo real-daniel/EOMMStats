@@ -16,12 +16,15 @@ const number = new Intl.NumberFormat();
 const points = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const preset = document.querySelector('#sample-preset');
 const sampleGame = document.querySelector('#sample-game');
-const leagueFile = document.querySelector('#league-report-file');
-const leagueStatus = document.querySelector('#league-report-status');
 const sampleUpdated = document.querySelector('#sample-updated');
+const snapshotPaths = {
+  deadlock: 'rolling-benchmarks.json',
+  league: 'league-benchmark.json',
+};
+const snapshots = new Map();
+const unavailableSnapshots = new Set();
 let refreshTimer;
-let rollingReport;
-let leagueReport;
+let snapshotRequest;
 let activeView;
 
 const queueNames = new Map([
@@ -337,10 +340,10 @@ function selectView() {
     if (selected) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  clearTimeout(refreshTimer);
+  stopSnapshotRefresh();
   if (view === 'analysis') {
     renderSelectedPreset();
-    getRollingReport();
+    getSnapshot();
   }
 }
 
@@ -350,27 +353,30 @@ function renderSelectedPreset() {
   }
   const league = sampleGame.value === 'league';
   document.querySelector('#deadlock-sample-controls').hidden = league;
-  document.querySelector('#league-sample-controls').hidden = !league;
-  if (league) {
-    if (leagueReport) renderBenchmark(leagueReport);
-    else document.querySelector('#benchmark-sample').textContent = 'Open a League ranked report to see the results.';
-    return;
-  }
-  const result = rollingReport?.snapshots[preset.value];
-  if (!rollingReport) {
+  const report = snapshots.get(sampleGame.value);
+  const failed = unavailableSnapshots.has(sampleGame.value);
+  if (!report) {
     document.querySelector('#benchmark-sample').textContent = '';
-    sampleUpdated.textContent = 'Waiting for the first ranked snapshot.';
+    sampleUpdated.textContent = failed ? 'The ranked snapshot is currently unavailable.' : 'Loading ranked snapshot…';
     return;
   }
-  const patch = rollingReport.patch;
+  if (league) {
+    sampleUpdated.textContent = report.publishedAt
+      ? `Updated ${date.format(new Date(report.publishedAt))} · Refreshes on demand`
+      : 'Refreshes on demand';
+    renderBenchmark(report);
+    return;
+  }
+  const result = report.snapshots[preset.value];
+  const patch = report.patch;
   sampleUpdated.textContent = preset.value === 'patch' && patch
     ? `${patch.title} · ${date.format(new Date(patch.publishedAt))}`
-    : `Updated ${date.format(new Date(rollingReport.publishedAt))} · Refreshes hourly`;
+    : `Updated ${date.format(new Date(report.publishedAt))} · Refreshes hourly`;
   if (result) {
     renderBenchmark(result);
     return;
   }
-  const status = preset.value === 'patch' ? rollingReport.patchStatus : null;
+  const status = preset.value === 'patch' ? report.patchStatus : null;
   document.querySelector('#benchmark-sample').textContent = status === 'waiting'
     ? 'Waiting for post-patch matches to enter the sample.'
     : status === 'outside-supported-window'
@@ -378,50 +384,48 @@ function renderSelectedPreset() {
       : 'There are no published ranked matches for this window yet.';
 }
 
-async function getRollingReport() {
+function stopSnapshotRefresh() {
   clearTimeout(refreshTimer);
+  snapshotRequest?.abort();
+}
+
+async function getSnapshot() {
+  const game = sampleGame.value;
+  const previous = snapshots.get(game);
+  const request = new AbortController();
+  snapshotRequest = request;
   try {
-    const response = await fetch('rolling-benchmarks.json');
+    const response = await fetch(snapshotPaths[game], { signal: request.signal });
     if (!response.ok) throw new Error('Snapshot unavailable');
     const report = await response.json();
-    if (report.publishedAt !== rollingReport?.publishedAt) {
-      rollingReport = report;
+    if (request.signal.aborted) return;
+    const valid = game === 'league'
+      ? report?.game === 'LEAGUE_OF_LEGENDS' && report.sample && report.results && report.matchmaking
+      : report?.snapshots;
+    if (!valid) throw new Error('Unexpected snapshot format');
+    unavailableSnapshots.delete(game);
+    if (!previous || !report.publishedAt || report.publishedAt !== previous.publishedAt) {
+      snapshots.set(game, report);
       renderSelectedPreset();
     }
   } catch {
-    if (!rollingReport) renderSelectedPreset();
+    if (request.signal.aborted) return;
+    if (previous) snapshots.set(game, previous);
+    else snapshots.delete(game);
+    unavailableSnapshots.add(game);
+    renderSelectedPreset();
   } finally {
-    if (activeView === 'analysis') refreshTimer = setTimeout(getRollingReport, 60000);
+    if (!request.signal.aborted && activeView === 'analysis') {
+      refreshTimer = setTimeout(getSnapshot, 60000);
+    }
   }
 }
 
 preset.addEventListener('change', renderSelectedPreset);
-sampleGame.addEventListener('change', renderSelectedPreset);
-leagueFile.addEventListener('change', async () => {
-  const file = leagueFile.files[0];
-  if (!file) return;
-  const previous = leagueReport;
-  try {
-    if (file.size > 262144) throw new Error('Report too large');
-    const report = JSON.parse(await file.text());
-    if (leagueFile.files[0] !== file) return;
-    if (sampleGame.value !== 'league') {
-      leagueFile.value = '';
-      return;
-    }
-    if (report.game !== 'LEAGUE_OF_LEGENDS' || !report.sample || !report.results || !report.matchmaking) {
-      throw new Error('Unexpected report format');
-    }
-    leagueReport = report;
-    renderSelectedPreset();
-    leagueStatus.textContent = `Loaded ${file.name}. The file stays in your browser.`;
-  } catch {
-    if (leagueFile.files[0] !== file) return;
-    leagueReport = previous;
-    renderSelectedPreset();
-    leagueFile.value = '';
-    leagueStatus.textContent = 'Could not open this file. Choose a JSON report generated with --dashboard.';
-  }
+sampleGame.addEventListener('change', () => {
+  stopSnapshotRefresh();
+  renderSelectedPreset();
+  getSnapshot();
 });
 
 window.addEventListener('hashchange', selectView);

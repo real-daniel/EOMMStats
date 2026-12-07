@@ -151,6 +151,12 @@ java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar com.eomm.backend.collect
 
 Rank comparisons require snapshots for all ten players in the match's platform and queue. Each player's latest observation must predate the match start and be at most 24 hours old. An unranked observation leaves that player's rank unknown. This collection has no verified party membership, exact abandon times, or pre-match win forecasts. The dashboard reports Riot-flagged remakes separately.
 
+### Run a League pilot on GitHub Actions
+
+Add the Riot key to the repository's Actions secrets under `RIOT_API_KEY`. Run **Collect League ranked pilot** from the Actions tab and pick NA1 or EUW1 and the ranked queue. It samples up to five active players from the first Gold II ladder page, with up to 12 matches per player from the prior seven days and up to eight timelines. This verifies the collector on a small convenience sample.
+
+Download `league-report.json` from the private S3 link in the workflow summary, then open **Analysis → League of Legends** in the app and select the file. The workflow publishes only the aggregate report. It starts manually so a development key can be refreshed before a run.
+
 ## Streak outcome analysis
 
 `StreakOutcomeAnalyzer` treats each queue as its own sequence and skips `OTHER` results such as remakes. The first two scored matches in each queue establish history. For each later win or loss, the analyzer checks its two immediately preceding scored outcomes. Two losses put it in `afterTwoLosses`. Every other preceding pair puts it in `otherHistories`, the comparison group for that queue.

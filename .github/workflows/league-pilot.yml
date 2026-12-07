@@ -1,0 +1,84 @@
+name: Collect League ranked pilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Riot platform
+        type: choice
+        options: [NA1, EUW1]
+        default: NA1
+      queue:
+        description: Ranked queue (420 Solo/Duo, 440 Flex)
+        type: choice
+        options: ['420', '440']
+        default: '420'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eomm-league-pilot
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: us-east-2
+      AWS_PAGER: ''
+      RIOT_PLATFORM: ${{ inputs.platform }}
+      RIOT_QUEUE: ${{ inputs.queue }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Build and test the collector
+        run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml verify
+      - name: Collect and validate the aggregate report
+        shell: bash
+        env:
+          RIOT_API_KEY: ${{ secrets.RIOT_API_KEY }}
+        run: |
+          set -euo pipefail
+          java -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar \
+            com.eomm.backend.collect.LeaguePilotCollector "$RIOT_PLATFORM" "$RIOT_QUEUE" > league-report.json
+          jq -e --arg platform "$RIOT_PLATFORM" --arg queue "$RIOT_QUEUE" '
+            .game == "LEAGUE_OF_LEGENDS"
+            and .sample.platform == $platform
+            and .sample.queueId == $queue
+            and .sample.normalizedMatches > 0
+            and (.matchmaking | type == "object")
+            and (all(.. | objects; (has("puuid") or has("playerId") or has("matchId") or has("matchIds")) | not))
+          ' league-report.json >/dev/null
+      - name: Sign in to AWS with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@a7f813323b74cca5ad725a7438839cc3654d731d # v6
+        with:
+          role-to-assume: ${{ vars.EOMM_DEV_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: eomm-league-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save the report to private S3
+        shell: bash
+        run: |
+          set -euo pipefail
+          bucket=$(aws cloudformation describe-stacks --stack-name eomm-dev \
+            --query "Stacks[0].Parameters[?ParameterKey=='AnalysisArtifactBucket'].ParameterValue | [0]" --output text)
+          test -n "$bucket" && test "$bucket" != None
+          key="analyses/league/$RIOT_PLATFORM/$RIOT_QUEUE/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/league-report.json"
+          aws s3api put-object --bucket "$bucket" --key "$key" \
+            --content-type application/json --body league-report.json >/dev/null
+          stored_bytes=$(aws s3api head-object --bucket "$bucket" --key "$key" --query ContentLength --output text)
+          test "$stored_bytes" -eq "$(wc -c < league-report.json)"
+          printf 'League report saved to private S3: [league-report.json](https://s3.console.aws.amazon.com/s3/object/%s?region=%s&prefix=%s)\n' \
+            "$bucket" "$AWS_REGION" "$key" >> "$GITHUB_STEP_SUMMARY"

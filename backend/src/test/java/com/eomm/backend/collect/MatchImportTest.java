@@ -196,6 +196,25 @@ class MatchImportTest {
     }
 
     @Test
+    void pilotUsesLeagueV4SeedsAndExportsTheMatchV5Aggregate() {
+        serve("/lol/league/v4/entries/RANKED_SOLO_5x5/GOLD/II", exchange -> reply(exchange, 200, """
+                [{"puuid":"player-uuid"},{"puuid":"player-uuid"},{"puuid":"inactive-uuid","inactive":true}]
+                """));
+        serve(RIOT_IDS, exchange -> reply(exchange, 200, "[\"NA1_1\"]"));
+        serveRanked("NA1_1", WINDOW_START + 100, true, false);
+        serve("/lol/match/v5/matches/NA1_1/timeline", exchange -> reply(exchange, 404, "{}"));
+        var report = LeaguePilotCollector.collect(collector("test-riot-key"), "NA1", 420,
+                Instant.ofEpochSecond(WINDOW_START + WEEK + 7_200));
+        assertEquals(List.of("na1", "americas"), regions);
+        assertEquals("page=1", requests.getFirst().query());
+        assertEquals(4, requests.size());
+        assertEquals(1, report.sample().distinctPlayers());
+        assertEquals(1, report.sample().normalizedMatches());
+        assertEquals(0, report.sample().rankedRosterObservations());
+        assertFalse(JSON.valueToTree(report).toString().contains("player-uuid"));
+    }
+
+    @Test
     void marksCappedSeedCoverageAndKeepsBoundaryMatchesOutOfTheAnalysisInputs() {
         serve(RIOT_IDS, exchange -> reply(exchange, 200, "[\"NA1_3\",\"NA1_2\",\"NA1_1\"]"));
         serveRanked("NA1_2", WINDOW_START + 15_000, false, false);

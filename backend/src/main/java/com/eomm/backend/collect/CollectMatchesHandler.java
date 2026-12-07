@@ -140,6 +140,11 @@ public final class CollectMatchesHandler implements RequestHandler<CollectMatche
                 Game.LEAGUE_OF_LEGENDS, "X-Riot-Token", riotApiKey);
     }
 
+    JsonNode riotLadderPage(URI platform, int queueId) {
+        String path = "/lol/league/v4/entries/" + LeagueRankSnapshots.queueType(queueId) + "/GOLD/II?page=1";
+        return get(platform.resolve(path), Game.LEAGUE_OF_LEGENDS, "X-Riot-Token", riotApiKey);
+    }
+
     static void requireRiotPuuid(String playerId) {
         if (playerId == null || !playerId.matches("[a-zA-Z0-9_-]{1,128}")) {
             throw new IllegalArgumentException("League of Legends playerId must be a Riot PUUID");

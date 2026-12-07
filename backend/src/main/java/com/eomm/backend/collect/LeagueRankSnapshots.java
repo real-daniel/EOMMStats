@@ -131,7 +131,7 @@ public final class LeagueRankSnapshots {
         return tier < 7 ? tier * 4 + division + 1 : 28 + tier - 6;
     }
 
-    private static String queueType(int queue) {
+    static String queueType(int queue) {
         return switch (queue) {
             case 420 -> "RANKED_SOLO_5x5";
             case 440 -> "RANKED_FLEX_SR";

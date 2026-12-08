@@ -140,11 +140,21 @@ Resources:
                 Action: logs:DescribeLogGroups
                 Resource: '*'
               - Effect: Allow
-                Action: [apigateway:GET, apigateway:POST, apigateway:PATCH, apigateway:DELETE]
+                Action:
+                  - apigateway:GET
+                  - apigateway:POST
+                  - apigateway:PATCH
+                  - apigateway:DELETE
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis'
                   - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
                   - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*'
+              # The Stage CloudFormation handler uses these actions for its system tags.
+              - Effect: Allow
+                Action: [apigateway:TagResource, apigateway:UntagResource]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/stages'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/stages/*'
 
   GitHubRole:
     Type: AWS::IAM::Role

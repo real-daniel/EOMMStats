@@ -373,35 +373,93 @@ function purchaseTime(seconds) {
   return Math.floor(rounded / 60) + ':' + String(rounded % 60).padStart(2, '0');
 }
 
+function bindRankRange(scope) {
+  const slider = scope.querySelector('.rank-slider');
+  const minimum = scope.elements.namedItem('minRank');
+  const maximum = scope.elements.namedItem('maxRank');
+  const reset = scope.querySelector('.rank-reset');
+  const selection = scope.querySelector('.rank-selection');
+  const track = slider.querySelector('.rank-track');
+  const rangeEnd = lobbyRanks.length;
+
+  function update() {
+    const low = minimum.valueAsNumber;
+    const high = maximum.valueAsNumber;
+    const full = low === 1 && high === rangeEnd;
+    const lowName = lobbyRanks[low - 1];
+    const highName = lobbyRanks[high - 1];
+    slider.style.setProperty('--rank-start', `${100 * (low - 1) / (rangeEnd - 1)}%`);
+    slider.style.setProperty('--rank-end', `${100 * (rangeEnd - high) / (rangeEnd - 1)}%`);
+    slider.classList.toggle('rank-single', low === high);
+    minimum.setAttribute('aria-valuetext', lowName);
+    minimum.setAttribute('aria-valuemax', String(high));
+    maximum.setAttribute('aria-valuetext', highName);
+    maximum.setAttribute('aria-valuemin', String(low));
+    selection.textContent = full ? 'All ranks' : low === high ? lowName : `${lowName}–${highName}`;
+    reset.disabled = full;
+  }
+
+  minimum.addEventListener('input', () => {
+    minimum.valueAsNumber = Math.min(minimum.valueAsNumber, maximum.valueAsNumber);
+    update();
+  });
+  maximum.addEventListener('input', () => {
+    maximum.valueAsNumber = Math.max(maximum.valueAsNumber, minimum.valueAsNumber);
+    update();
+  });
+  slider.addEventListener('click', event => {
+    if (event.target === minimum || event.target === maximum) return;
+    const { left, width } = track.getBoundingClientRect();
+    const offset = Math.min(1, Math.max(0, (event.clientX - left) / width));
+    const rank = Math.round(offset * (rangeEnd - 1)) + 1;
+    const low = minimum.valueAsNumber;
+    const high = maximum.valueAsNumber;
+    const handle = rank <= low || Math.abs(rank - low) < Math.abs(rank - high) ? minimum : maximum;
+    handle.valueAsNumber = rank;
+    handle.focus();
+    update();
+  });
+  reset.addEventListener('click', () => {
+    minimum.valueAsNumber = 1;
+    maximum.valueAsNumber = rangeEnd;
+    minimum.focus();
+    update();
+  });
+  update();
+  return (params) => {
+    if (minimum.valueAsNumber === 1 && maximum.valueAsNumber === rangeEnd) {
+      params.delete('minRank');
+      params.delete('maxRank');
+    }
+  };
+}
+
 function createStatsView(view, columnGroups) {
   const panel = document.getElementById(view + '-view');
   const title = panel.querySelector('h1').textContent;
   const scope = panel.querySelector('.stats-sample');
   scope.prepend(document.querySelector('#stats-sample-fields').content.cloneNode(true));
-  const minRank = scope.elements.namedItem('minRank');
-  const maxRank = scope.elements.namedItem('maxRank');
+  const omitFullRankRange = bindRankRange(scope);
   const hero = scope.elements.namedItem('hero');
-  for (const control of [minRank, maxRank]) {
-    lobbyRanks.forEach((rank, index) => control.add(new Option(rank, String(index + 1))));
-  }
   const search = panel.querySelector('.stats-search');
   const category = panel.querySelector('.stats-category');
   const tier = panel.querySelector('.stats-tier');
-  const metrics = panel.querySelector('.stats-metrics');
+  const tabs = [...panel.querySelectorAll('[role="tab"]')];
   const statsStatus = panel.querySelector('.stats-status');
   const retry = panel.querySelector('.stats-retry');
-  const output = panel.querySelector('.stats-results');
+  let output = panel.querySelector('.stats-results');
   const windowLabel = panel.querySelector('.stats-window');
   const names = new Intl.Collator(undefined, { sensitivity: 'base' });
   let applied = new URLSearchParams({ window: '7d' });
   let data;
   let request;
+  let metrics = 'overview';
   let sortKey = 'matches';
   let descending = true;
 
   function render(focusColumn) {
     if (!data) return;
-    const columns = columnGroups[metrics?.value ?? 'overview'];
+    const columns = columnGroups[metrics];
     if (!columns.some(([key]) => key === sortKey)) {
       sortKey = 'matches';
       descending = true;
@@ -499,20 +557,44 @@ function createStatsView(view, columnGroups) {
     }
   }
 
-  function validateRanks() {
-    maxRank.setCustomValidity(minRank.value && maxRank.value && Number(minRank.value) > Number(maxRank.value)
-      ? 'Maximum lobby rank must be at or above minimum lobby rank.' : '');
-  }
-  minRank.addEventListener('change', validateRanks);
-  maxRank.addEventListener('change', validateRanks);
   scope.addEventListener('submit', event => {
     event.preventDefault();
-    load(new URLSearchParams([...new FormData(scope)].filter(([, value]) => value)));
+    const params = new URLSearchParams([...new FormData(scope)].filter(([, value]) => value));
+    omitFullRankRange(params);
+    load(params);
+  });
+  function selectMetrics(tab) {
+    if (metrics === tab.dataset.metrics) return;
+    output.replaceChildren();
+    metrics = tab.dataset.metrics;
+    for (const button of tabs) {
+      const selected = button === tab;
+      button.setAttribute('aria-selected', String(selected));
+      button.tabIndex = selected ? 0 : -1;
+      document.getElementById(button.getAttribute('aria-controls')).hidden = !selected;
+    }
+    output = document.getElementById(tab.getAttribute('aria-controls'));
+    render();
+  }
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectMetrics(tab));
+    tab.addEventListener('keydown', event => {
+      const destinations = {
+        ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1,
+      };
+      const target = tabs[destinations[event.key]];
+      if (!target) return;
+      event.preventDefault();
+      selectMetrics(target);
+      target.focus();
+    });
   });
   search.addEventListener('input', () => render());
   category?.addEventListener('change', () => render());
   tier?.addEventListener('change', () => render());
-  metrics?.addEventListener('change', () => render());
   retry.addEventListener('click', () => load());
   return load;
 }

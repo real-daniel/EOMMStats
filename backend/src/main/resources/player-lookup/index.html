@@ -31,8 +31,19 @@
         <option value="30d">Last 30 days</option>
         <option value="patch">Since latest patch</option>
       </select></label>
-      <label>Minimum lobby rank <select name="minRank"><option value="">Any rank</option></select></label>
-      <label>Maximum lobby rank <select name="maxRank"><option value="">Any rank</option></select></label>
+      <div class="stats-rank" role="group" aria-label="Lobby rank">
+        <div class="rank-heading">
+          <span>Lobby rank</span>
+          <strong class="rank-selection">All ranks</strong>
+          <button type="button" class="rank-reset" aria-label="Reset lobby rank" disabled>Reset</button>
+        </div>
+        <div class="rank-slider">
+          <div class="rank-track" aria-hidden="true"><span></span></div>
+          <input type="range" name="minRank" min="1" max="11" value="1" aria-label="Minimum lobby rank">
+          <input type="range" name="maxRank" min="1" max="11" value="11" aria-label="Maximum lobby rank">
+        </div>
+        <div class="rank-endpoints" aria-hidden="true"><span>Initiate</span><span>Eternus</span></div>
+      </div>
     </template>
 
     <section id="hero-stats-view" aria-labelledby="hero-stats-title" hidden>
@@ -44,17 +55,19 @@
         <form class="stats-controls stats-sample" aria-label="Hero stats filters">
           <button type="submit">Apply filters</button>
         </form>
+        <div class="stats-tabs" role="tablist" aria-label="Hero stat views">
+          <button type="button" role="tab" id="hero-stats-overview-tab" aria-controls="hero-stats-overview" aria-selected="true" data-metrics="overview">Overview</button>
+          <button type="button" role="tab" id="hero-stats-combat-tab" aria-controls="hero-stats-combat" aria-selected="false" tabindex="-1" data-metrics="combat">Combat</button>
+          <button type="button" role="tab" id="hero-stats-economy-tab" aria-controls="hero-stats-economy" aria-selected="false" tabindex="-1" data-metrics="economy">Economy &amp; objectives</button>
+        </div>
         <div class="stats-controls">
           <label>Search heroes <input class="stats-search" type="search" autocomplete="off"></label>
-          <label>Stats <select class="stats-metrics">
-            <option value="overview">Overview</option>
-            <option value="combat">Combat</option>
-            <option value="economy">Economy and objectives</option>
-          </select></label>
           <span class="stats-status muted small" role="status"></span>
           <button class="stats-retry" type="button" hidden>Retry</button>
         </div>
-        <div class="stats-results"></div>
+        <div class="stats-results" role="tabpanel" id="hero-stats-overview" aria-labelledby="hero-stats-overview-tab"></div>
+        <div class="stats-results" role="tabpanel" id="hero-stats-combat" aria-labelledby="hero-stats-combat-tab" hidden></div>
+        <div class="stats-results" role="tabpanel" id="hero-stats-economy" aria-labelledby="hero-stats-economy-tab" hidden></div>
       </div>
       <details class="method stats-method">
         <summary>How hero stats are calculated</summary>

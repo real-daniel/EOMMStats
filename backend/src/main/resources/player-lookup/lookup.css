@@ -32,8 +32,19 @@ strong, th { font-weight: 650; }
 .brand { align-self: center; color: var(--text); font-size: 1.125rem; font-weight: 750; letter-spacing: -0.045em; text-decoration: none; }
 .brand span { color: var(--accent); }
 .views { display: flex; gap: 1.25rem; }
-.views a { display: grid; place-content: center; color: var(--muted); padding-inline: 0.1rem; text-decoration: none; border-bottom: 2px solid transparent; font-weight: 600; }
+.views a { display: flex; align-items: center; justify-content: center; gap: 0.45rem; color: var(--muted); padding-inline: 0.1rem; text-decoration: none; border-bottom: 2px solid transparent; font-weight: 600; }
+.view-icon {
+  width: 1.05rem;
+  height: 1.05rem;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
 .views a[aria-current] { color: var(--text); border-color: var(--accent); }
+.views a[aria-current] .view-icon { color: var(--accent); }
 .views a:hover { color: var(--text); }
 .game-label { align-self: center; margin-left: auto; color: var(--muted); font-size: 0.8125rem; }
 
@@ -113,6 +124,19 @@ tbody th, td { font-size: 0.85rem; }
 tbody tr:hover { background: var(--raised); }
 .data-table :is(th, td):not(:first-child) { text-align: right; }
 .data-table td { white-space: nowrap; }
+.asset-label { display: inline-flex; align-items: center; gap: 0.55rem; vertical-align: middle; white-space: nowrap; }
+.asset-image { display: block; width: 1.9rem; height: 1.9rem; flex: none; object-fit: contain; }
+.asset-missing { visibility: hidden; }
+.asset-hero { object-fit: cover; background: var(--raised); border: 1px solid var(--border); border-radius: 5px; }
+.asset-item { padding: 2px; background: var(--raised); border: 1px solid var(--border); border-radius: 5px; }
+[data-category="weapon"] .asset-item { background: #372d1f; border-color: #695134; }
+[data-category="vitality"] .asset-item { background: #24352c; border-color: #46664f; }
+[data-category="spirit"] .asset-item { background: #342940; border-color: #5c4870; }
+.asset-rank { width: 1.55rem; height: 1.55rem; }
+.rank-heading .asset-rank, .rank-endpoints .asset-rank { width: 1.1rem; height: 1.1rem; }
+.rank-heading .asset-label, .rank-endpoints .asset-label { gap: 0.3rem; }
+.hero-picker { display: inline-flex; align-items: center; gap: 0.4rem; }
+.hero-picker select { min-width: 0; max-width: 100%; }
 .cell-detail { display: block; font-size: 0.74rem; color: var(--muted); }
 .rate-cell { display: flex; align-items: center; justify-content: end; gap: 0.65rem; }
 .rate-cell progress { width: clamp(2rem, 9vw, 4.5rem); height: 0.25rem; background: var(--border); }
@@ -271,6 +295,7 @@ footer { margin-top: 2rem; padding: 0.85rem 0 1.75rem; border-top: 1px solid var
   th, td { padding-inline: 0.62rem; }
   .history-panel table { min-width: 32rem; }
   .stats-status { flex-basis: 100%; margin-left: 0; }
+  .views a { flex-direction: column; gap: 0.15rem; min-height: 3rem; }
 }
 
 @media (max-width: 26rem) {

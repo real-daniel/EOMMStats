@@ -30,7 +30,9 @@ public enum DeadlockStats {
     ITEMS;
 
     public static final String UNAVAILABLE = "Deadlock stats are temporarily unavailable.";
+    public static final String IMAGE_SOURCE = "https://assets-bucket.deadlock-api.com/assets-api-res/";
     private static final String API = "https://api.deadlock-api.com/";
+    private static final String HERO_ASSETS = "v1/assets/heroes";
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private static final JsonMapper JSON = new JsonMapper();
     private static final Map<String, Integer> WINDOWS = Map.of("24h", 1, "7d", 7, "14d", 14, "30d", 30);
@@ -75,7 +77,7 @@ public enum DeadlockStats {
         Instant now = Instant.now();
         Instant through = now.truncatedTo(ChronoUnit.HOURS);
         try {
-            var heroCatalog = get("v1/assets/heroes", through);
+            var heroCatalog = get(HERO_ASSETS, through);
             var itemCatalog = this == ITEMS ? get("v1/assets/items/by-type/upgrade", through) : null;
             var patch = "patch".equals(filters.window())
                     ? DeadlockPatches.latest(get(DeadlockPatches.PATH, through).get(), now) : null;
@@ -83,7 +85,7 @@ public enum DeadlockStats {
                     : patch.publishedAt();
             String patchTitle = patch == null ? null : patch.title();
             if (!from.isBefore(through)) {
-                var options = this == ITEMS ? heroOptions(catalog(heroCatalog.get())) : List.<HeroOption>of();
+                var options = this == ITEMS ? heroOptions(catalog(heroCatalog.get()), true) : List.<HeroOption>of();
                 return JSON.writeValueAsString(new Report(through.toString(), through.toString(), patchTitle,
                         0, options, List.of()));
             }
@@ -94,7 +96,7 @@ public enum DeadlockStats {
             var heroRows = heroStats.get();
             long appearances = appearances(heroRows, filters.hero());
             var heroes = catalog(heroCatalog.get());
-            var options = this == ITEMS ? heroOptions(heroes) : List.<HeroOption>of();
+            var options = this == ITEMS ? heroOptions(heroes, true) : List.<HeroOption>of();
             var rows = this == HEROES ? heroes(heroRows, heroes)
                     : items(itemStats.get(), catalog(itemCatalog.get()), appearances);
             return JSON.writeValueAsString(new Report(from.toString(), through.toString(), patchTitle,
@@ -107,6 +109,18 @@ public enum DeadlockStats {
         }
     }
 
+    public static String loadHeroCatalog() throws IOException {
+        try {
+            var assets = get(HERO_ASSETS, Instant.now().truncatedTo(ChronoUnit.HOURS)).get();
+            return JSON.writeValueAsString(heroOptions(catalog(assets), false));
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IOException(UNAVAILABLE, exception);
+        } catch (ExecutionException | IllegalArgumentException exception) {
+            throw new IOException(UNAVAILABLE, exception);
+        }
+    }
+
     private static Map<Long, JsonNode> catalog(ArrayNode assets) {
         var catalog = new HashMap<Long, JsonNode>();
         for (JsonNode asset : assets) {
@@ -115,11 +129,12 @@ public enum DeadlockStats {
         return catalog;
     }
 
-    private static List<HeroOption> heroOptions(Map<Long, JsonNode> assets) {
+    private static List<HeroOption> heroOptions(Map<Long, JsonNode> assets, boolean playableOnly) {
         return assets.entrySet().stream()
-                .filter(entry -> entry.getValue().path("player_selectable").asBoolean()
-                        && !entry.getValue().path("disabled").asBoolean())
-                .map(entry -> new HeroOption(entry.getKey(), name(entry.getValue(), "Hero " + entry.getKey())))
+                .filter(entry -> !playableOnly || (entry.getValue().path("player_selectable").asBoolean()
+                        && !entry.getValue().path("disabled").asBoolean()))
+                .map(entry -> new HeroOption(entry.getKey(), name(entry.getValue(), "Hero " + entry.getKey()),
+                        heroIcon(entry.getValue())))
                 .sorted(Comparator.comparing(HeroOption::name))
                 .toList();
     }
@@ -147,7 +162,8 @@ public enum DeadlockStats {
             }
             Double hit = average(row, "total_shots_hit", matches);
             Double missed = average(row, "total_shots_missed", matches);
-            rows.add(new Hero(name(catalog.get(id), "Hero " + id), matches, wins, losses, ratio(wins, wins + losses),
+            var asset = catalog.get(id);
+            rows.add(new Hero(name(asset, "Hero " + id), heroIcon(asset), matches, wins, losses, ratio(wins, wins + losses),
                     ratio(matches, picks), ratio(count(row, "total_kills"), matches),
                     ratio(count(row, "total_deaths"), matches), ratio(count(row, "total_assists"), matches),
                     ratio(count(row, "total_player_damage"), matches), ratio(count(row, "total_net_worth"), matches),
@@ -170,7 +186,9 @@ public enum DeadlockStats {
             }
             JsonNode asset = catalog.get(id);
             JsonNode buyTime = row.path("avg_buy_time_s");
-            rows.add(new Item(name(asset, "Item " + id), asset == null ? "" : asset.path("item_slot_type").asText(""),
+            rows.add(new Item(name(asset, "Item " + id),
+                    image(asset, "shop_image_webp", "shop_image", "image_webp", "image"),
+                    asset == null ? "" : asset.path("item_slot_type").asText(""),
                     asset != null && asset.path("cost").isIntegralNumber() ? asset.path("cost").longValue() : null,
                     asset != null && asset.path("item_tier").isIntegralNumber() ? asset.path("item_tier").intValue() : null,
                     matches, ratio(wins, wins + losses), matches <= appearances ? ratio(matches, appearances) : null,
@@ -208,6 +226,22 @@ public enum DeadlockStats {
         return asset == null ? fallback : asset.path("name").asText(fallback);
     }
 
+    private static String heroIcon(JsonNode hero) {
+        return image(hero == null ? null : hero.path("images"), "icon_image_small_webp", "icon_image_small");
+    }
+
+    private static String image(JsonNode asset, String... fields) {
+        if (asset != null) {
+            for (String field : fields) {
+                String url = asset.path(field).asText("");
+                if (url.startsWith(IMAGE_SOURCE)) {
+                    return url;
+                }
+            }
+        }
+        return null;
+    }
+
     private static Double average(JsonNode row, String field, long matches) {
         return row.path(field).isIntegralNumber() ? ratio(count(row, field), matches) : null;
     }
@@ -220,12 +254,12 @@ public enum DeadlockStats {
 
     record Report(String from, String through, String patch, long appearances, List<HeroOption> heroes, List<?> rows) {}
 
-    record HeroOption(long id, String name) {}
+    record HeroOption(long id, String name, String icon) {}
 
-    record Hero(String name, long matches, long wins, long losses, Double winRate, Double pickShare,
+    record Hero(String name, String icon, long matches, long wins, long losses, Double winRate, Double pickShare,
                 Double kills, Double deaths, Double assists, Double damage, Double netWorth, Double damageTaken,
                 Double bossDamage, Double lastHits, Double denies, Double accuracy) {}
 
-    record Item(String name, String category, Long cost, Integer tier, long matches, Double winRate,
+    record Item(String name, String icon, String category, Long cost, Integer tier, long matches, Double winRate,
                 Double purchaseRate, Double buyTime, Double sellRate) {}
 }

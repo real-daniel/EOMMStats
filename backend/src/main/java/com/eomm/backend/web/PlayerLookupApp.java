@@ -54,33 +54,25 @@ public final class PlayerLookupApp {
                 case "/lookup.css" -> serve(exchange, "lookup.css", "text/css; charset=utf-8");
                 case "/lookup.js" -> serve(exchange, "lookup.js", "text/javascript; charset=utf-8");
                 case "/benchmark.json", "/rolling-benchmarks.json" -> serveBenchmark(exchange, benchmarkFile);
-                case "/hero-stats.json" -> serveStats(exchange, DeadlockStats.HEROES);
-                case "/item-stats.json" -> serveStats(exchange, DeadlockStats.ITEMS);
+                case "/hero-stats.json", "/item-stats.json", "/hero-catalog.json" -> serveStats(exchange, path);
                 default -> error(exchange, 404, "Page not found");
             }
         }
     }
 
-    private static void serveStats(HttpExchange exchange, DeadlockStats stats) throws IOException {
+    private static void serveStats(HttpExchange exchange, String path) throws IOException {
         if (!methodAllowed(exchange, "GET")) {
             return;
         }
-        byte[] body;
+        String body;
         try {
-            var query = new HashMap<String, String>();
-            String raw = exchange.getRequestURI().getRawQuery();
-            if (raw != null) {
-                for (String pair : raw.split("&")) {
-                    String[] parts = pair.split("=", 2);
-                    if (parts.length == 2) {
-                        query.put(URLDecoder.decode(parts[0], StandardCharsets.UTF_8),
-                                URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
-                    }
-                }
+            if ("/hero-catalog.json".equals(path)) {
+                body = DeadlockStats.loadHeroCatalog();
+            } else {
+                var query = statsFilters(exchange.getRequestURI().getRawQuery());
+                var stats = "/hero-stats.json".equals(path) ? DeadlockStats.HEROES : DeadlockStats.ITEMS;
+                body = stats.load(query);
             }
-            var filters = DeadlockStats.Filters.parse(query.get("window"), query.get("minRank"),
-                    query.get("maxRank"), query.get("hero"));
-            body = stats.load(filters).getBytes(StandardCharsets.UTF_8);
         } catch (IllegalArgumentException exception) {
             error(exchange, 400, exception.getMessage());
             return;
@@ -88,7 +80,20 @@ public final class PlayerLookupApp {
             error(exchange, 502, DeadlockStats.UNAVAILABLE);
             return;
         }
-        send(exchange, 200, "application/json; charset=utf-8", body);
+        send(exchange, 200, "application/json; charset=utf-8", body.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static DeadlockStats.Filters statsFilters(String raw) {
+        var query = new HashMap<String, String>();
+        if (raw != null) {
+            for (String pair : raw.split("&")) {
+                String[] parts = pair.split("=", 2);
+                if (parts.length == 2) {
+                    query.put(URLDecoder.decode(parts[0], StandardCharsets.UTF_8), URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
+                }
+            }
+        }
+        return DeadlockStats.Filters.parse(query.get("window"), query.get("minRank"), query.get("maxRank"), query.get("hero"));
     }
 
     private void serveBenchmark(HttpExchange exchange, Path file) throws IOException {
@@ -137,7 +142,8 @@ public final class PlayerLookupApp {
                 return;
             }
             exchange.getResponseHeaders().set("Content-Security-Policy",
-                    "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+                    "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self' "
+                            + DeadlockStats.IMAGE_SOURCE);
             send(exchange, 200, type, resource.readAllBytes());
         }
     }

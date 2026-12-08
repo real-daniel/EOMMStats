@@ -17,7 +17,8 @@ final class PlayerLookupPreview {
             "lookup.css", "text/css; charset=utf-8",
             "lookup.js", "text/javascript; charset=utf-8");
     private static final String CSP =
-            "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+            "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self' "
+                    + DeadlockStats.IMAGE_SOURCE;
 
     private final byte[] authDigest;
 
@@ -47,10 +48,13 @@ final class PlayerLookupPreview {
         if ("rolling-benchmarks.json".equals(filename)) {
             return PublishedBenchmark.loadRolling();
         }
-        if ("hero-stats.json".equals(filename) || "item-stats.json".equals(filename)) {
-            DeadlockStats stats = "hero-stats.json".equals(filename) ? DeadlockStats.HEROES : DeadlockStats.ITEMS;
+        if ("hero-stats.json".equals(filename) || "item-stats.json".equals(filename) || "hero-catalog.json".equals(filename)) {
             var headers = Map.of("content-type", "application/json; charset=utf-8", "cache-control", "no-store");
             try {
+                if ("hero-catalog.json".equals(filename)) {
+                    return new AnalysisApiHandler.Response(200, headers, DeadlockStats.loadHeroCatalog());
+                }
+                DeadlockStats stats = "hero-stats.json".equals(filename) ? DeadlockStats.HEROES : DeadlockStats.ITEMS;
                 var filters = DeadlockStats.Filters.parse(query.path("window").asText(null),
                         query.path("minRank").asText(null), query.path("maxRank").asText(null),
                         query.path("hero").asText(null));

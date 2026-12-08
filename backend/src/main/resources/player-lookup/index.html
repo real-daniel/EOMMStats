@@ -13,10 +13,22 @@
     <div class="shell header-content">
       <a class="brand" href="#analysis">EOMM<span>Stats</span></a>
       <nav class="views" aria-label="Main navigation">
-        <a href="#analysis" data-view="analysis">Analysis</a>
-        <a href="#hero-stats" data-view="hero-stats">Hero Stats</a>
-        <a href="#item-stats" data-view="item-stats">Item Stats</a>
-        <a href="#lookup" data-view="lookup">Player Lookup</a>
+        <a href="#analysis" data-view="analysis">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M8 15l4-5 4 2 5-7"/></svg>
+          Analysis
+        </a>
+        <a href="#hero-stats" data-view="hero-stats">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-4 8-8 10-4-2-8-5-8-10V6zM12 7l1.5 3 3.5.5-2.5 2.5.5 3.5-3-1.7-3 1.7.5-3.5L7 10.5l3.5-.5z"/></svg>
+          Hero Stats
+        </a>
+        <a href="#item-stats" data-view="item-stats">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg>
+          Item Stats
+        </a>
+        <a href="#lookup" data-view="lookup">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.2 15.2L21 21"/></svg>
+          Player Lookup
+        </a>
       </nav>
       <span class="game-label">Deadlock</span>
     </div>
@@ -82,7 +94,12 @@
       </div>
       <div class="surface stats-panel">
         <form class="stats-controls stats-sample" aria-label="Item stats filters">
-          <label>Hero <select name="hero"><option value="">All heroes</option></select></label>
+          <label>Hero
+            <span class="hero-picker">
+              <select name="hero"><option value="">All heroes</option></select>
+              <span class="hero-picker-icon" hidden></span>
+            </span>
+          </label>
           <button type="submit">Apply filters</button>
         </form>
         <div class="stats-controls">
@@ -251,7 +268,7 @@
         </div>
         <div class="surface history-panel table-wrap" tabindex="0" role="region" aria-label="Season matches">
           <table>
-            <thead><tr><th scope="col">Match ID</th><th scope="col">Played</th><th scope="col">Queue</th><th scope="col">Result</th><th scope="col">Prior results</th></tr></thead>
+            <thead><tr><th scope="col">Match ID</th><th scope="col">Played</th><th scope="col">Hero</th><th scope="col">Queue</th><th scope="col">Reported rank</th><th scope="col">Result</th><th scope="col">Prior results</th></tr></thead>
             <tbody id="match-rows"></tbody>
           </table>
         </div>

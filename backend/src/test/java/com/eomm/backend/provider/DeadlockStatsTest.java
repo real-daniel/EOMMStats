@@ -21,8 +21,13 @@ class DeadlockStatsTest {
                    "total_assists":240,"total_player_damage":650000,"total_net_worth":900000}
                 ]
                 """), "hero stats");
-        var rows = DeadlockStats.heroes(stats, Map.of(1L, ProviderJson.parse("{\"name\":\"Infernus\"}")));
+        String portrait = DeadlockStats.IMAGE_SOURCE + "images/heroes/inferno_sm.webp";
+        var asset = ProviderJson.parse("""
+                {"name":"Infernus","images":{"icon_image_small_webp":"%s"}}
+                """.formatted(portrait));
+        var rows = DeadlockStats.heroes(stats, Map.of(1L, asset));
         assertEquals("Infernus", rows.getFirst().name());
+        assertEquals(portrait, rows.getFirst().icon());
         assertEquals(0.4, rows.getFirst().pickShare());
         assertEquals(0.6, rows.getFirst().winRate());
         assertEquals(7, rows.getFirst().kills());
@@ -31,6 +36,7 @@ class DeadlockStatsTest {
         assertNull(rows.getLast().accuracy());
         assertEquals(20, DeadlockStats.appearances(stats, 1));
         assertEquals("Hero 2", rows.getLast().name());
+        assertNull(rows.getLast().icon());
     }
 
     @Test
@@ -41,9 +47,14 @@ class DeadlockStatsTest {
                   {"item_id":2,"matches":100,"wins":40,"losses":60}
                 ]
                 """), "item stats");
-        var asset = ProviderJson.parse("{\"name\":\"Example\",\"item_slot_type\":\"weapon\",\"cost\":800,\"item_tier\":1}");
+        String icon = DeadlockStats.IMAGE_SOURCE + "images/items/weapon/example.webp";
+        var asset = ProviderJson.parse("""
+                {"name":"Example","item_slot_type":"weapon","cost":800,"item_tier":1,
+                 "shop_image_webp":"https://example.test/asset.webp","shop_image":"%s"}
+                """.formatted(icon));
         var rows = DeadlockStats.items(stats, Map.of(4294967295L, asset), 250);
         assertEquals("Example", rows.getFirst().name());
+        assertEquals(icon, rows.getFirst().icon());
         assertEquals("weapon", rows.getFirst().category());
         assertEquals(800L, rows.getFirst().cost());
         assertEquals(1, rows.getFirst().tier());

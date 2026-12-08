@@ -6,6 +6,7 @@ import com.eomm.backend.model.PlayerReference;
 import com.eomm.backend.model.RawMatchHistory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -86,13 +87,19 @@ class PlayerLookupEndpointTest {
 
     @Test
     void servesLookupThroughTheExistingApiRoute() throws IOException {
+        String withDisplay = ((ObjectNode) JSON.readTree(row(1, 1))).put("hero_id", 1).put("ranked_display_badge", 83).toString();
+        String invalidDisplay = ((ObjectNode) JSON.readTree(row(2, 2))).put("hero_id", 256).put("ranked_display_badge", -1).toString();
         var handler = new AnalysisApiHandler(new PlayerLookupEndpoint(request ->
-                seasonHistory(request, List.of(row(1, 1)))));
+                seasonHistory(request, List.of(withDisplay, invalidDisplay))));
 
         JsonNode response = invoke(handler, "42");
 
         assertEquals(200, response.path("statusCode").intValue());
-        assertEquals("1", JSON.readTree(response.path("body").asText()).path("history").path("matches").get(0).path("id").asText());
+        JsonNode body = JSON.readTree(response.path("body").asText());
+        assertEquals("1", body.path("history").path("matches").get(0).path("id").asText());
+        assertEquals(1, body.path("matchDisplay").path("1").path("heroId").asInt());
+        assertEquals(83, body.path("matchDisplay").path("1").path("badge").asInt());
+        assertTrue(body.path("matchDisplay").path("2").isMissingNode());
     }
 
     @Test

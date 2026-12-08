@@ -51,6 +51,8 @@ let activeTopic = 'overview';
 let lastPreset = preset.value;
 let lookupMatches = [];
 let lookupAccount;
+let lookupHeroes;
+let lookupHeroRequest;
 let historyPage = 0;
 let detailRequest;
 let inspectedMatchButton;
@@ -59,6 +61,7 @@ const viewLinks = [...document.querySelectorAll('[data-view]')];
 const statViews = new Map();
 const lobbyRanks = ['Initiate', 'Seeker', 'Acolyte', 'Sentinel', 'Mystic', 'Ritualist',
   'Emissary', 'Oracle', 'Phantom', 'Ascendant', 'Eternus'];
+const assetSource = 'https://assets-bucket.deadlock-api.com/assets-api-res/';
 
 const queueNames = new Map([
   ['1:1', 'Standard'], ['1:4', 'Ranked'], ['4:1', 'Street Brawl'],
@@ -72,6 +75,65 @@ function element(tag, text, className) {
   if (text !== undefined) node.textContent = text;
   if (className) node.className = className;
   return node;
+}
+
+function assetImage(url, type) {
+  if (typeof url !== 'string' || !url.startsWith(assetSource)) return null;
+  const image = element('img', undefined, `asset-image asset-${type}`);
+  image.alt = '';
+  image.width = 32;
+  image.height = 32;
+  image.loading = 'lazy';
+  image.decoding = 'async';
+  image.referrerPolicy = 'no-referrer';
+  image.addEventListener('error', () => image.classList.add('asset-missing'), { once: true });
+  image.src = url;
+  return image;
+}
+
+function assetLabel(label, url, type, category) {
+  const image = assetImage(url, type);
+  if (!image) return label;
+  const content = element('span', undefined, 'asset-label');
+  if (category) content.dataset.category = category;
+  content.append(image, element('span', label));
+  return content;
+}
+
+function rankIcon(tier) {
+  return assetSource + 'images/ranks/rank' + String(tier).padStart(2, '0') + '_lg.webp';
+}
+
+function reportedRank(badge) {
+  const tier = Math.floor(badge / 10);
+  const division = badge % 10;
+  const name = lobbyRanks[tier - 1];
+  return name && Number.isInteger(division) && division >= 1 && division <= 6
+    ? assetLabel(`${name} ${division}`, rankIcon(tier), 'rank') : '—';
+}
+
+function playerHero(id) {
+  const hero = lookupHeroes?.get(id);
+  return hero ? assetLabel(hero.name, hero.icon, 'hero') : id == null ? '—' : `Hero ${id}`;
+}
+
+async function loadLookupHeroes() {
+  if (lookupHeroes || lookupHeroRequest) return;
+  const request = fetch('hero-catalog.json');
+  lookupHeroRequest = request;
+  try {
+    const response = await request;
+    if (!response.ok) return;
+    const heroes = await response.json();
+    lookupHeroes = new Map(heroes.map(hero => [hero.id, hero]));
+    for (const cell of matchRows.querySelectorAll('[data-hero-id]')) {
+      cell.replaceChildren(playerHero(Number(cell.dataset.heroId)));
+    }
+  } catch {
+    // Match history stays usable if the hero catalog is unavailable.
+  } finally {
+    lookupHeroRequest = null;
+  }
 }
 
 function queueName(id) {
@@ -135,7 +197,7 @@ function benchmarkSeries(groups) {
   return series;
 }
 
-function showLookup({ history, streakOutcomes, season }) {
+function showLookup({ history, streakOutcomes, season, matchDisplay }) {
   if (history.matches.length === 0) {
     message(status, `No observed matches in ${season.name} for Steam account ${history.player.playerId}.`);
     return;
@@ -152,7 +214,8 @@ function showLookup({ history, streakOutcomes, season }) {
     return card;
   });
 
-  lookupMatches = history.matches.toReversed().map(match => ({ ...match, comparison: groups.get(match.id) }));
+  lookupMatches = history.matches.toReversed().map(match => ({ ...match, ...matchDisplay?.[match.id],
+    comparison: groups.get(match.id) }));
   lookupAccount = history.player.playerId;
   historyPage = 0;
   const queues = new Set(lookupMatches.map(match => match.queueId));
@@ -164,6 +227,7 @@ function showLookup({ history, streakOutcomes, season }) {
   sampleDetails.textContent = `${season.name} · Since ${started} · Steam account ${lookupAccount}`;
   results.hidden = false;
   message(status, `Loaded ${number.format(history.matches.length)} observed matches in ${season.name}.`);
+  if (lookupMatches.some(match => match.heroId != null)) loadLookupHeroes();
 }
 
 function renderHistory() {
@@ -187,15 +251,20 @@ function renderHistory() {
     } else {
       id.textContent = match.id;
     }
-    row.append(id, element('td', date.format(match.startedAtEpochSeconds * 1000)),
-      element('td', queueName(match.queueId)), element('td', outcomeNames[match.outcome], `outcome-${match.outcome.toLowerCase()}`),
+    const hero = element('td');
+    if (match.heroId != null) hero.dataset.heroId = match.heroId;
+    hero.append(playerHero(match.heroId));
+    const rank = element('td');
+    rank.append(reportedRank(match.badge));
+    row.append(id, element('td', date.format(match.startedAtEpochSeconds * 1000)), hero,
+      element('td', queueName(match.queueId)), rank, element('td', outcomeNames[match.outcome], `outcome-${match.outcome.toLowerCase()}`),
       element('td', match.comparison ?? '—', 'muted'));
     return row;
   });
   if (!rows.length) {
     const row = element('tr');
     const empty = element('td', 'No season matches match these filters.', 'muted');
-    empty.colSpan = 5;
+    empty.colSpan = 7;
     row.append(empty);
     rows.push(row);
   }
@@ -351,7 +420,9 @@ function dataTable(title, columns, rows) {
   const body = element('tbody');
   for (const [label, ...values] of rows) {
     const row = element('tr');
-    const labelCell = element('th', label);
+    const labelCell = element('th');
+    if (label instanceof Node) labelCell.append(label);
+    else labelCell.textContent = label;
     labelCell.scope = 'row';
     row.append(labelCell);
     for (const value of values) {
@@ -381,6 +452,8 @@ function bindRankRange(scope) {
   const selection = scope.querySelector('.rank-selection');
   const track = slider.querySelector('.rank-track');
   const rangeEnd = lobbyRanks.length;
+  scope.querySelector('.rank-endpoints').replaceChildren(
+    assetLabel(lobbyRanks[0], rankIcon(1), 'rank'), assetLabel(lobbyRanks.at(-1), rankIcon(rangeEnd), 'rank'));
 
   function update() {
     const low = minimum.valueAsNumber;
@@ -395,7 +468,8 @@ function bindRankRange(scope) {
     minimum.setAttribute('aria-valuemax', String(high));
     maximum.setAttribute('aria-valuetext', highName);
     maximum.setAttribute('aria-valuemin', String(low));
-    selection.textContent = full ? 'All ranks' : low === high ? lowName : `${lowName}–${highName}`;
+    selection.replaceChildren(full ? 'All ranks' : low === high
+      ? assetLabel(lowName, rankIcon(low), 'rank') : `${lowName}–${highName}`);
     reset.disabled = full;
   }
 
@@ -441,6 +515,7 @@ function createStatsView(view, columnGroups) {
   scope.prepend(document.querySelector('#stats-sample-fields').content.cloneNode(true));
   const omitFullRankRange = bindRankRange(scope);
   const hero = scope.elements.namedItem('hero');
+  const heroPickerIcon = scope.querySelector('.hero-picker-icon');
   const search = panel.querySelector('.stats-search');
   const category = panel.querySelector('.stats-category');
   const tier = panel.querySelector('.stats-tier');
@@ -452,6 +527,7 @@ function createStatsView(view, columnGroups) {
   const names = new Intl.Collator(undefined, { sensitivity: 'base' });
   let applied = new URLSearchParams({ window: '7d' });
   let data;
+  let heroOptions = [];
   let request;
   let metrics = 'overview';
   let sortKey = 'matches';
@@ -483,8 +559,12 @@ function createStatsView(view, columnGroups) {
       output.replaceChildren();
       return;
     }
+    const type = view === 'hero-stats' ? 'hero' : 'item';
     const table = dataTable(title, columns.map(([, label]) => label), rows.map(row =>
-      columns.map(([key, , format]) => row[key] == null || row[key] === '' ? '—' : format(row[key]))));
+      columns.map(([key, , format]) => {
+        if (key === 'name') return assetLabel(row.name, row.icon, type, row.category);
+        return row[key] == null || row[key] === '' ? '—' : format(row[key]);
+      })));
     table.tabIndex = 0;
     table.setAttribute('role', 'region');
     table.setAttribute('aria-label', title + ' table');
@@ -530,9 +610,11 @@ function createStatsView(view, columnGroups) {
       if (!Array.isArray(snapshot.rows)) throw new Error('Invalid stats response');
       if (hero) {
         const selection = hero.value;
-        hero.replaceChildren(new Option('All heroes', ''), ...snapshot.heroes.map(entry =>
+        heroOptions = snapshot.heroes;
+        hero.replaceChildren(new Option('All heroes', ''), ...heroOptions.map(entry =>
           new Option(entry.name, String(entry.id))));
         hero.value = selection;
+        updateHeroPicker();
       }
       data = snapshot;
       const minimum = applied.get('minRank');
@@ -555,6 +637,13 @@ function createStatsView(view, columnGroups) {
     } finally {
       if (request === current) request = null;
     }
+  }
+
+  function updateHeroPicker() {
+    const selected = heroOptions.find(entry => String(entry.id) === hero.value);
+    const icon = assetImage(selected?.icon, 'hero');
+    heroPickerIcon.replaceChildren(...(icon ? [icon] : []));
+    heroPickerIcon.hidden = !icon;
   }
 
   scope.addEventListener('submit', event => {
@@ -593,6 +682,7 @@ function createStatsView(view, columnGroups) {
     });
   });
   search.addEventListener('input', () => render());
+  hero?.addEventListener('change', updateHeroPicker);
   category?.addEventListener('change', () => render());
   tier?.addEventListener('change', () => render());
   retry.addEventListener('click', () => load());

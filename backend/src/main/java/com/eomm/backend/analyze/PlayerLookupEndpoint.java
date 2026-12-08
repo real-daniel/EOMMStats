@@ -5,8 +5,13 @@ import com.eomm.backend.collect.PlayerMatchDetails;
 import com.eomm.backend.model.Game;
 import com.eomm.backend.model.MatchHistory;
 import com.eomm.backend.model.PlayerReference;
+import com.eomm.backend.model.RawMatchHistory;
 import com.eomm.backend.normalize.NormalizeMatchesHandler;
+import com.eomm.backend.provider.ProviderJson;
+import com.fasterxml.jackson.databind.JsonNode;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -58,7 +63,10 @@ public final class PlayerLookupEndpoint {
         }
     }
 
-    public record Result(MatchHistory history, AnalyzeMatchesHandler.Result streakOutcomes, CollectMatchesHandler.Season season) {}
+    public record Result(MatchHistory history, AnalyzeMatchesHandler.Result streakOutcomes, CollectMatchesHandler.Season season,
+                         Map<String, MatchDisplay> matchDisplay) {}
+
+    public record MatchDisplay(Integer heroId, Integer badge) {}
 
     public Result lookup(Request request) {
         String accountId = accountId(request == null ? null : request.steamId());
@@ -66,10 +74,30 @@ public final class PlayerLookupEndpoint {
         try {
             var result = collect.apply(player);
             MatchHistory history = normalize.handleRequest(result.history(), null);
-            return new Result(history, streaks.analyze(history), result.season());
+            return new Result(history, streaks.analyze(history), result.season(), matchDisplay(result.history()));
         } catch (IllegalArgumentException | IllegalStateException exception) {
             throw new HistoryUnavailableException(exception);
         }
+    }
+
+    private static Map<String, MatchDisplay> matchDisplay(RawMatchHistory history) {
+        var display = new HashMap<String, MatchDisplay>();
+        for (String raw : history.matchJson()) {
+            JsonNode row = ProviderJson.parse(raw);
+            Integer hero = displayValue(row.path("hero_id"), 255);
+            Integer badge = displayValue(row.path("ranked_display_badge"), 116);
+            if (hero != null || badge != null) {
+                display.putIfAbsent(row.path("match_id").asText(), new MatchDisplay(hero, badge));
+            }
+        }
+        return display;
+    }
+
+    private static Integer displayValue(JsonNode value, int maximum) {
+        if (value.isIntegralNumber() && value.canConvertToInt() && value.intValue() > 0 && value.intValue() <= maximum) {
+            return value.intValue();
+        }
+        return null;
     }
 
     private String accountId(String input) {

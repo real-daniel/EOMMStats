@@ -1,5 +1,6 @@
 package com.eomm.backend.collect;
 
+import com.eomm.backend.analyze.RankedSessionAnalysis;
 import com.eomm.backend.model.Match;
 import com.eomm.backend.model.MatchHistory;
 
@@ -19,7 +20,6 @@ import java.util.function.ToLongFunction;
 public record ArchiveIndex(String game, String platform, String queueId, long availableFrom, long availableUntil,
                            String publishedAt, String currentPatch, List<Bucket> buckets) {
     public static final String DEADLOCK_KEY = "cohorts/deadlock/ranked/rolling/archive/index-v1.json.gz";
-    public static final String LEAGUE_KEY = "analyses/league/archive/index-v1.json.gz";
     private static final List<Integer> HORIZONS = List.of(30, 120, 480);
     private static final Comparator<Match> CHRONOLOGICAL = Comparator.comparingLong(Match::startedAtEpochSeconds)
             .thenComparing(Match::id);
@@ -33,13 +33,14 @@ public record ArchiveIndex(String game, String platform, String queueId, long av
     }
 
     public record Bucket(long minute, String patch, long matches, long[] losses, long[] lossWins,
-                         long[] wins, long[] winWins, long[] eligibleReturns, long[] returns) {}
+                         long[] wins, long[] winWins, long[] eligibleReturns, long[] returns,
+                         long[] sessionMatches, long[] sessionWins) {}
     public record Rate(long eligible, long events, Double rate) {}
     public record Horizon(int minutes, Rate afterWin, Rate afterLoss) {}
     public record Result(String game, String platform, String queueId, long availableFrom, long availableUntil,
                          String publishedAt, String currentPatch, List<String> patches, long start, long end,
                          long matches, Rate afterTwoLosses, Rate otherHistories, List<Rate> byLossStreak,
-                         List<Rate> byWinStreak, List<Horizon> returnTiming) {}
+                         List<Rate> byWinStreak, List<Horizon> returnTiming, List<Rate> sessionPositions) {}
 
     public Result query(Long requestedStart, Long requestedEnd, String patch) {
         long start = requestedStart == null ? availableFrom : requestedStart;
@@ -69,6 +70,12 @@ public record ArchiveIndex(String game, String platform, String queueId, long av
             lossStreaks.add(rate(totals.losses[group], totals.lossWins[group]));
             winStreaks.add(rate(totals.wins[group], totals.winWins[group]));
         }
+        var sessionPositions = new ArrayList<Rate>();
+        if (totals.hasSessionData) {
+            for (int group = 0; group < totals.sessionMatches.length; group++) {
+                sessionPositions.add(rate(totals.sessionMatches[group], totals.sessionWins[group]));
+            }
+        }
         var horizons = new ArrayList<Horizon>();
         for (int i = 0; i < HORIZONS.size(); i++) {
             horizons.add(new Horizon(HORIZONS.get(i),
@@ -79,36 +86,41 @@ public record ArchiveIndex(String game, String platform, String queueId, long av
                 List.copyOf(patches), start, end, totals.matches,
                 rate(totals.losses[2] + totals.losses[3], totals.lossWins[2] + totals.lossWins[3]),
                 rate(totals.losses[0] + totals.losses[1], totals.lossWins[0] + totals.lossWins[1]),
-                List.copyOf(lossStreaks), List.copyOf(winStreaks), List.copyOf(horizons));
+                List.copyOf(lossStreaks), List.copyOf(winStreaks), List.copyOf(horizons), List.copyOf(sessionPositions));
     }
 
     static ArchiveIndex build(String game, String platform, String queueId, long from, long until, Instant publishedAt,
-                              String currentPatch, List<MatchHistory> histories, List<Match> sampledMatches,
+                              String currentPatch, long observedFrom, List<MatchHistory> histories,
                               Function<Match, String> patchOf, ToLongFunction<Match> endOf) {
         long start = from - Math.floorMod(from, 60);
         long end = until - Math.floorMod(until, 60);
         var minutes = new HashMap<Minute, Tally>();
         var unique = new HashSet<String>();
-        // Count all retained matches even when only tracked seed histories are used for longitudinal estimates.
-        for (Match match : sampledMatches) {
-            if (inside(match, from, end) && unique.add(match.id())) {
-                tally(minutes, match, patchOf).matches++;
-            }
-        }
         for (MatchHistory history : histories) {
             List<Match> ordered = history.matches().stream().sorted(CHRONOLOGICAL).toList();
             int scored = 0;
             int wins = 0;
             int losses = 0;
+            int sessionPosition = 0;
+            long previousScoredStart = observedFrom;
+            boolean sessionObserved = false;
             for (int i = 0; i < ordered.size(); i++) {
                 Match match = ordered.get(i);
                 if (match.outcome() == Match.Outcome.OTHER) {
                     continue;
                 }
                 boolean won = match.outcome() == Match.Outcome.WIN;
+                long matchStart = match.startedAtEpochSeconds();
+                long gap = matchStart - previousScoredStart;
+                if (sessionPosition == 0 || gap >= RankedSessionAnalysis.SESSION_GAP_SECONDS) {
+                    sessionObserved = gap >= RankedSessionAnalysis.SESSION_GAP_SECONDS;
+                    sessionPosition = 0;
+                }
+                sessionPosition = Math.min(sessionPosition + 1, RankedSessionAnalysis.LAST_POSITION_BUCKET);
+                previousScoredStart = matchStart;
                 if (inside(match, from, end)) {
                     Tally bucket = tally(minutes, match, patchOf);
-                    if (sampledMatches.isEmpty() && unique.add(match.id())) {
+                    if (unique.add(match.id())) {
                         bucket.matches++;
                     }
                     if (scored >= 2) {
@@ -117,6 +129,12 @@ public record ArchiveIndex(String game, String platform, String queueId, long av
                         if (won) {
                             bucket.lossWins[losses]++;
                             bucket.winWins[wins]++;
+                        }
+                    }
+                    if (sessionObserved) {
+                        bucket.sessionMatches[sessionPosition - 1]++;
+                        if (won) {
+                            bucket.sessionWins[sessionPosition - 1]++;
                         }
                     }
                     recordReturns(bucket, ordered, i, endOf.applyAsLong(match), end, won);
@@ -180,6 +198,9 @@ public record ArchiveIndex(String game, String platform, String queueId, long av
         private final long[] winWins = new long[4];
         private final long[] eligibleReturns = new long[6];
         private final long[] returns = new long[6];
+        private final long[] sessionMatches = new long[RankedSessionAnalysis.LAST_POSITION_BUCKET];
+        private final long[] sessionWins = new long[RankedSessionAnalysis.LAST_POSITION_BUCKET];
+        private boolean hasSessionData;
 
         Tally(long minute, String patch) {
             this.minute = minute;
@@ -194,6 +215,11 @@ public record ArchiveIndex(String game, String platform, String queueId, long av
             add(winWins, other.winWins());
             add(eligibleReturns, other.eligibleReturns());
             add(returns, other.returns());
+            if (other.sessionMatches() != null && other.sessionWins() != null) {
+                hasSessionData = true;
+                add(sessionMatches, other.sessionMatches());
+                add(sessionWins, other.sessionWins());
+            }
         }
 
         private static void add(long[] target, long[] source) {
@@ -203,7 +229,8 @@ public record ArchiveIndex(String game, String platform, String queueId, long av
         }
 
         Bucket bucket() {
-            return new Bucket(minute, patch, matches, losses, lossWins, wins, winWins, eligibleReturns, returns);
+            return new Bucket(minute, patch, matches, losses, lossWins, wins, winWins, eligibleReturns, returns,
+                    sessionMatches, sessionWins);
         }
     }
 }

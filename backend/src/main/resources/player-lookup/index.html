@@ -58,20 +58,15 @@
     </div>
     <div id="analysis-view" hidden>
       <section class="lookup" aria-labelledby="analysis-title">
-        <h1 id="analysis-title">Analysis</h1>
+        <h1 id="analysis-title">Deadlock ranked analysis</h1>
         <p id="benchmark-sample" class="intro"></p>
         <div class="surface preset-form">
-          <label for="sample-game">Game</label>
-          <select id="sample-game">
-            <option value="deadlock">Deadlock</option>
-            <option value="league">League of Legends</option>
-          </select>
           <div id="deadlock-sample-controls" class="sample-controls">
             <label for="sample-preset">Ranked sample</label>
             <select id="sample-preset">
               <option value="12h">Last 12 hours</option>
               <option value="24h">Last 24 hours</option>
-              <option value="7d">Last 7 days</option>
+              <option value="7d" selected>Last 7 days</option>
               <option value="patch">Since last patch</option>
               <option value="custom">Custom range</option>
             </select>

@@ -7,7 +7,6 @@ import com.eomm.backend.model.Match.Outcome;
 import com.eomm.backend.model.MatchHistory;
 import com.eomm.backend.model.RawMatchHistory;
 import com.eomm.backend.provider.ProviderJson;
-import com.eomm.backend.provider.RiotMatchFields;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.util.Comparator;
@@ -27,10 +26,7 @@ public final class NormalizeMatchesHandler implements RequestHandler<RawMatchHis
         Map<String, Match> uniqueMatches = new HashMap<>();
         for (String raw : history.matchJson()) {
             JsonNode row = ProviderJson.parse(raw);
-            Match match = switch (history.player().game()) {
-                case DEADLOCK -> normalizeDeadlock(row, playerId);
-                case LEAGUE_OF_LEGENDS -> normalizeRiot(row, playerId);
-            };
+            Match match = normalizeDeadlock(row, playerId);
             Match previous = uniqueMatches.putIfAbsent(match.id(), match);
             if (previous != null && !previous.equals(match)) {
                 throw new IllegalArgumentException("Conflicting records for match " + match.id());
@@ -57,35 +53,5 @@ public final class NormalizeMatchesHandler implements RequestHandler<RawMatchHis
             outcome = Outcome.LOSS;
         }
         return new Match(id, startedAt, gameMode + ":" + matchMode, outcome);
-    }
-
-    private static Match normalizeRiot(JsonNode row, String playerId) {
-        String id = ProviderJson.text(row.path("metadata").path("matchId"), "metadata.matchId");
-        JsonNode info = row.path("info");
-        long startedAtMillis = ProviderJson.nonnegative(info.path("gameStartTimestamp"), "info.gameStartTimestamp");
-        String queueId = Long.toString(ProviderJson.nonnegative(info.path("queueId"), "info.queueId"));
-
-        JsonNode player = null;
-        for (JsonNode participant : ProviderJson.array(info.path("participants"), "info.participants")) {
-            if (playerId.equals(participant.path("puuid").textValue())) {
-                if (player != null) {
-                    throw new IllegalArgumentException("Riot match contains duplicate participants for the requested player");
-                }
-                player = participant;
-            }
-        }
-        if (player == null) {
-            throw new IllegalArgumentException("Riot match does not include the requested player");
-        }
-
-        Outcome outcome = Outcome.OTHER;
-        if (!RiotMatchFields.unscored(info)) {
-            JsonNode win = player.path("win");
-            if (!win.isBoolean()) {
-                throw new IllegalArgumentException("Expected a boolean Riot player win outcome");
-            }
-            outcome = win.booleanValue() ? Outcome.WIN : Outcome.LOSS;
-        }
-        return new Match(id, startedAtMillis / 1_000, queueId, outcome);
     }
 }

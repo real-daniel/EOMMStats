@@ -23,10 +23,8 @@ final class ArchivePreview {
     private ArchivePreview() {}
 
     static AnalysisApiHandler.Response query(JsonNode query) throws IOException {
-        String game = query.path("game").asText();
-        boolean league = "league".equals(game);
-        if (!league && !"deadlock".equals(game)) {
-            return error(400, "Choose Deadlock or League of Legends.");
+        if (!"deadlock".equals(query.path("game").asText("deadlock"))) {
+            return error(400, "The ranked archive supports Deadlock.");
         }
         Long start;
         Long end;
@@ -40,13 +38,12 @@ final class ArchivePreview {
         if (patch != null && patch.length() > 200) {
             return error(400, "Patch label is too long.");
         }
-        String bucket = System.getenv(league ? "LEAGUE_REPORT_BUCKET" : "BENCHMARK_BUCKET");
+        String bucket = System.getenv("BENCHMARK_BUCKET");
         if (bucket == null || bucket.isBlank()) {
             return error(404, "The rolling archive is not available yet.");
         }
-        String key = league ? ArchiveIndex.LEAGUE_KEY : ArchiveIndex.DEADLOCK_KEY;
         try {
-            var index = new ArchiveStorage(PublishedBenchmark.s3(), bucket).read(key, ArchiveIndex.class, MAX_INDEX_BYTES);
+            var index = new ArchiveStorage(PublishedBenchmark.s3(), bucket).read(ArchiveIndex.DEADLOCK_KEY, ArchiveIndex.class, MAX_INDEX_BYTES);
             return new AnalysisApiHandler.Response(200, HEADERS, JSON.writeValueAsString(index.query(start, end, patch)));
         } catch (IllegalArgumentException exception) {
             return error(400, exception.getMessage());

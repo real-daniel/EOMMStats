@@ -41,8 +41,7 @@ class RankedWinStreakAnalysisTest {
         var shortHistory = List.of(ranked("04", 1, LOSS), ranked("05", 2, WIN), ranked("06", 3, OTHER));
 
         var report = analysis.analyze(List.of(
-                history(Game.DEADLOCK, "1", eligible), history(Game.DEADLOCK, "2", shortHistory),
-                history(Game.LEAGUE_OF_LEGENDS, "3", eligible)));
+                history(Game.DEADLOCK, "1", eligible), history(Game.DEADLOCK, "2", shortHistory)));
 
         assertEquals(1, report.playersWithEligibleMatches());
         assertEquals(new RankedWinStreakAnalysis.StreakLength(0, 1, 1, 1, 1.0), report.streakLengths().getFirst());

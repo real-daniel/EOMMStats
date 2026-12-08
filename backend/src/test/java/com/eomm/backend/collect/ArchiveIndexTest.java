@@ -23,31 +23,31 @@ class ArchiveIndexTest {
     void keepsTheEarlierOfSevenDaysAndTheCurrentPatch() {
         assertEquals(START - 7 * DAY, ArchiveIndex.windowStart(START, START - 3 * DAY));
         assertEquals(START - 12 * DAY, ArchiveIndex.windowStart(START, START - 12 * DAY));
-        assertEquals(START - 19 * DAY, LeagueArchiveCollector.oldest(START,
-                new LeagueArchiveCollector.Patch("16.20", START - 12 * DAY)));
-        assertEquals(START - 30 * DAY, LeagueArchiveCollector.oldest(START,
-                new LeagueArchiveCollector.Patch("16.20", 0)));
     }
 
     @Test
     void filtersMeasuredMatchesWhileKeepingTheirNeighborsForStreaksAndReturns() throws Exception {
-        var before = new Match("a", START - 3_600, "420", LOSS);
-        var earlier = new Match("b", START - 1_800, "420", LOSS);
-        var anchor = new Match("c", START, "420", WIN);
-        var next = new Match("d", START + 1_200, "420", OTHER);
-        var oldPatch = new Match("e", START, "420", OTHER);
-        var history = new MatchHistory(new PlayerReference(Game.LEAGUE_OF_LEGENDS, "sample-player", "NA1"),
+        var before = new Match("a", START - 3_600, "1:4", LOSS);
+        var earlier = new Match("b", START - 1_800, "1:4", LOSS);
+        var anchor = new Match("c", START, "1:4", WIN);
+        var next = new Match("d", START + 1_200, "1:4", OTHER);
+        var oldPatch = new Match("e", START, "1:4", LOSS);
+        var history = new MatchHistory(new PlayerReference(Game.DEADLOCK, "sample-player", null),
                 List.of(before, earlier, anchor, next));
-        var index = ArchiveIndex.build("LEAGUE_OF_LEGENDS", "NA1", "420", START - 60, START + DAY,
-                Instant.ofEpochSecond(START + DAY), "16.24", List.of(history), List.of(anchor, anchor, next, oldPatch),
-                match -> match.id().equals("e") ? "16.23" : "16.24", match -> match.startedAtEpochSeconds() + 600);
+        var other = new MatchHistory(new PlayerReference(Game.DEADLOCK, "other-player", null),
+                List.of(anchor, oldPatch));
+        var index = ArchiveIndex.build("DEADLOCK", null, "1:4", START - 60, START + DAY,
+                Instant.ofEpochSecond(START + DAY), "new patch", START - DAY, List.of(history, other),
+                match -> match.id().equals("e") ? "old patch" : "new patch", match -> match.startedAtEpochSeconds() + 600);
         var json = new JsonMapper();
         var stored = json.readValue(json.writeValueAsBytes(index), ArchiveIndex.class);
-        var selected = stored.query(START, START + 60, "16.24");
+        var selected = stored.query(START, START + 60, "new patch");
         assertEquals(1, selected.matches());
         assertEquals(1, selected.afterTwoLosses().eligible());
         assertEquals(1, selected.afterTwoLosses().events());
         assertEquals(1, selected.returnTiming().getFirst().afterWin().events());
+        assertEquals(1, selected.sessionPositions().get(2).events());
+        assertEquals(1, selected.sessionPositions().getFirst().events());
         assertEquals(0, selected.otherHistories().eligible());
         assertEquals(2, selected.patches().size());
         assertEquals(2, stored.query(START, START + 60, null).matches());
@@ -65,11 +65,12 @@ class ArchiveIndexTest {
                 new MatchHistory(new PlayerReference(Game.DEADLOCK, "11", null), List.of(first, last)));
         var end = START + 4_800;
         var index = ArchiveIndex.build("DEADLOCK", null, "1:4", START, end, Instant.ofEpochSecond(end),
-                "Update", histories, List.of(), ignored -> "Update", match -> match.startedAtEpochSeconds() + 600);
+                "Update", START, histories, ignored -> "Update", match -> match.startedAtEpochSeconds() + 600);
         var report = index.query(null, null, null);
         assertEquals(2, report.matches());
         assertEquals(2, report.returnTiming().getFirst().afterWin().eligible());
         assertEquals(0, report.returnTiming().getFirst().afterWin().events());
         assertNull(report.returnTiming().get(1).afterWin().rate());
+        assertTrue(report.sessionPositions().stream().allMatch(position -> position.eligible() == 0));
     }
 }

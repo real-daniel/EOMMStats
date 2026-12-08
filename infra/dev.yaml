@@ -158,7 +158,7 @@ Resources:
     Type: AWS::IAM::Role
     Metadata:
       com.aws.cloudformation.Context:
-        why: Gives the analysis Lambda access to its logs and the displayed benchmark.
+        why: Gives the analysis Lambda access to its logs and published Deadlock aggregates.
         must: Benchmark access is read-only and limited to published aggregate objects.
     Properties:
       AssumeRolePolicyDocument:
@@ -188,9 +188,6 @@ Resources:
                   - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/latest/benchmark.json'
                   - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/rolling/snapshots/latest.json'
                   - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/rolling/archive/index-v1.json.gz'
-                  - !Sub 'arn:${AWS::Partition}:s3:::${AnalysisArtifactBucket}/analyses/league/latest.json'
-                  - !Sub 'arn:${AWS::Partition}:s3:::${AnalysisArtifactBucket}/analyses/league/archive/latest.json'
-                  - !Sub 'arn:${AWS::Partition}:s3:::${AnalysisArtifactBucket}/analyses/league/archive/index-v1.json.gz'
         - !If
           - LookupPreviewEnabled
           - PolicyName: RequestRankedSampleRefresh
@@ -209,7 +206,7 @@ Resources:
     Type: AWS::Lambda::Function
     Metadata:
       com.aws.cloudformation.Context:
-        why: Runs Java analytics and serves the optional development preview and published game snapshots.
+        why: Runs Java analytics and serves the optional development preview and published Deadlock snapshots.
         must: The preview receives a credential digest only. Archive access is limited to aggregate snapshots and filter indexes.
     Properties:
       FunctionName: !Sub '${AWS::StackName}-analysis'
@@ -222,7 +219,6 @@ Resources:
         Variables:
           LOOKUP_PREVIEW_AUTH_SHA256: !Ref LookupPreviewAuthSha256
           BENCHMARK_BUCKET: !Ref MatchData
-          LEAGUE_REPORT_BUCKET: !Ref AnalysisArtifactBucket
           SAMPLE_REFRESH_FUNCTION: !If [LookupPreviewEnabled, !Sub '${AWS::StackName}-sample-refresh', '']
       Code:
         S3Bucket: !Ref AnalysisArtifactBucket

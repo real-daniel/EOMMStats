@@ -132,7 +132,7 @@ class AnalysisApiHandlerTest {
 
     @Test
     void requiresPreviewAuthenticationBeforeReadingBenchmark() throws IOException {
-        for (String path : new String[]{"/preview/benchmark.json", "/preview/league-benchmark.json"}) {
+        for (String path : new String[]{"/preview/benchmark.json", "/preview/archive-analysis.json"}) {
             byte[] event = JSON.writeValueAsBytes(Map.of(
                     "version", "2.0", "rawPath", path,
                     "requestContext", Map.of("http", Map.of("method", "GET"))));

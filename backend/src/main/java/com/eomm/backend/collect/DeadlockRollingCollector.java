@@ -183,8 +183,8 @@ public final class DeadlockRollingCollector {
                     .orElseThrow().getEpochSecond();
             var current = patches.lastEntry();
             publisher.publish(ArchiveIndex.build("DEADLOCK", null, DeadlockCohortCollector.QUEUE, start,
-                    end.getEpochSecond(), now, current == null ? null : current.getValue(), history.histories(),
-                    List.of(), match -> {
+                    end.getEpochSecond(), now, current == null ? null : current.getValue(), earliest.getEpochSecond(),
+                    history.histories(), match -> {
                         var at = patches.floorEntry(match.startedAtEpochSeconds());
                         return at == null ? null : at.getValue();
                     }, match -> evidence.end(match.id())));

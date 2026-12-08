@@ -11,8 +11,8 @@ import java.util.List;
 /** Describes win rates by position within runs of closely spaced, observed ranked starts. */
 public final class RankedSessionAnalysis {
     private static final String RANKED_QUEUE_ID = "1:4";
-    private static final long SESSION_GAP_SECONDS = Duration.ofMinutes(90).toSeconds();
-    private static final int LAST_POSITION_BUCKET = 4;
+    public static final long SESSION_GAP_SECONDS = Duration.ofMinutes(90).toSeconds();
+    public static final int LAST_POSITION_BUCKET = 4;
     private static final Comparator<Match> MATCH_ORDER =
             Comparator.comparingLong(Match::startedAtEpochSeconds).thenComparing(Match::id);
 

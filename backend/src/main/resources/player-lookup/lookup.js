@@ -55,6 +55,8 @@ let historyPage = 0;
 let detailRequest;
 let inspectedMatchButton;
 const reportLinks = [...document.querySelectorAll('[data-report]')];
+const viewLinks = [...document.querySelectorAll('[data-view]')];
+const statViews = new Map();
 
 const queueNames = new Map([
   ['1:1', 'Standard'], ['1:4', 'Ranked'], ['4:1', 'Street Brawl'],
@@ -364,6 +366,102 @@ function dataTable(title, columns, rows) {
   return wrap;
 }
 
+function purchaseTime(seconds) {
+  const rounded = Math.round(seconds);
+  return Math.floor(rounded / 60) + ':' + String(rounded % 60).padStart(2, '0');
+}
+
+function createStatsView(view, columns) {
+  const panel = document.getElementById(view + '-view');
+  const title = panel.querySelector('h1').textContent;
+  const search = panel.querySelector('.stats-search');
+  const category = panel.querySelector('.stats-category');
+  const statsStatus = panel.querySelector('.stats-status');
+  const retry = panel.querySelector('.stats-retry');
+  const output = panel.querySelector('.stats-results');
+  const windowLabel = panel.querySelector('.stats-window');
+  const names = new Intl.Collator(undefined, { sensitivity: 'base' });
+  let data;
+  let pending = false;
+  let sortKey = 'matches';
+  let descending = true;
+
+  function render(focusColumn) {
+    if (!data) return;
+    const query = search.value.trim().toLocaleLowerCase();
+    const rows = data.rows.filter(row => row.name.toLocaleLowerCase().includes(query)
+      && (!category?.value || row.category === category.value));
+    rows.sort((a, b) => {
+      const first = a[sortKey];
+      const second = b[sortKey];
+      if (first == null && second != null) return 1;
+      if (second == null && first != null) return -1;
+      const order = typeof first === 'number' ? first - second : names.compare(first, second);
+      return (descending ? -order : order) || names.compare(a.name, b.name);
+    });
+    statsStatus.textContent = rows.length
+      ? `${number.format(rows.length)} of ${number.format(data.rows.length)} shown`
+      : data.rows.length ? 'No results match your filters.' : 'No observations in this window.';
+    if (!rows.length) {
+      output.replaceChildren();
+      return;
+    }
+    const table = dataTable(title, columns.map(([, label]) => label), rows.map(row =>
+      columns.map(([key, , format]) => row[key] == null || row[key] === '' ? '—' : format(row[key]))));
+    table.tabIndex = 0;
+    table.setAttribute('role', 'region');
+    table.setAttribute('aria-label', title + ' table');
+    table.querySelectorAll('thead th').forEach((cell, index) => {
+      const [key, label] = columns[index];
+      const control = element('button', label, 'stats-sort');
+      control.type = 'button';
+      if (key === sortKey) {
+        cell.setAttribute('aria-sort', descending ? 'descending' : 'ascending');
+        const arrow = element('span', descending ? ' ↓' : ' ↑');
+        arrow.setAttribute('aria-hidden', 'true');
+        control.append(arrow);
+      }
+      control.addEventListener('click', () => {
+        descending = key === sortKey ? !descending : key !== 'name' && key !== 'category';
+        sortKey = key;
+        render(index);
+      });
+      cell.replaceChildren(control);
+    });
+    output.replaceChildren(table);
+    if (focusColumn !== undefined) table.querySelectorAll('thead button')[focusColumn].focus();
+  }
+
+  async function load() {
+    if (pending) return;
+    if (data && Date.now() < Date.parse(data.through) + 3600000) return;
+    pending = true;
+    retry.hidden = true;
+    statsStatus.textContent = 'Loading ranked stats…';
+    try {
+      const response = await fetch(view + '.json');
+      if (!response.ok) throw new Error('Stats request failed');
+      const snapshot = await response.json();
+      const range = date.formatRange(new Date(snapshot.from), new Date(snapshot.through));
+      if (!Array.isArray(snapshot.rows)) throw new Error('Invalid stats response');
+      data = snapshot;
+      message(windowLabel, range);
+      render();
+    } catch {
+      statsStatus.textContent = data ? 'Refresh failed. Showing the previous window.'
+        : 'Deadlock stats are temporarily unavailable.';
+      retry.hidden = false;
+    } finally {
+      pending = false;
+    }
+  }
+
+  search.addEventListener('input', () => render());
+  category?.addEventListener('change', () => render());
+  retry.addEventListener('click', load);
+  return load;
+}
+
 function analysisCard(title, columns, rows, detail, topic) {
   const card = element('article', undefined, 'surface report-panel');
   if (topic) card.dataset.topic = topic;
@@ -481,7 +579,7 @@ function showMatchmaking(data) {
 
 function selectView() {
   const [viewHash, topic] = window.location.hash.split('/');
-  const view = viewHash === '#lookup' ? 'lookup' : 'analysis';
+  const view = viewLinks.find(link => link.hash === viewHash)?.dataset.view ?? 'analysis';
   const previousTopic = activeTopic;
   activeTopic = reportLinks.some(link => link.dataset.report === topic) ? topic : 'overview';
   if (view === activeView) {
@@ -492,7 +590,7 @@ function selectView() {
     return;
   }
   activeView = view;
-  for (const link of document.querySelectorAll('[data-view]')) {
+  for (const link of viewLinks) {
     const selected = link.dataset.view === view;
     document.querySelector(`#${link.dataset.view}-view`).hidden = !selected;
     if (selected) link.setAttribute('aria-current', 'page');
@@ -505,6 +603,7 @@ function selectView() {
     getSnapshot();
     if (preset.value === 'custom') loadArchive();
   }
+  statViews.get(view)?.();
 }
 
 function applyTopic() {
@@ -704,6 +803,27 @@ archiveForm.addEventListener('submit', event => {
   event.preventDefault();
   loadArchive();
 });
+
+statViews.set('hero-stats', createStatsView('hero-stats', [
+  ['name', 'Hero', value => value],
+  ['matches', 'Picks', value => number.format(value)],
+  ['winRate', 'Win rate', value => percent.format(value)],
+  ['pickShare', 'Pick share', value => percent.format(value)],
+  ['kills', 'Avg. kills', value => decimals.format(value)],
+  ['deaths', 'Avg. deaths', value => decimals.format(value)],
+  ['assists', 'Avg. assists', value => decimals.format(value)],
+  ['damage', 'Avg. player damage', value => number.format(Math.round(value))],
+  ['netWorth', 'Avg. net worth', value => number.format(Math.round(value))],
+]));
+statViews.set('item-stats', createStatsView('item-stats', [
+  ['name', 'Item', value => value],
+  ['category', 'Category', value => value.charAt(0).toUpperCase() + value.slice(1)],
+  ['cost', 'Cost (souls)', value => number.format(value)],
+  ['matches', 'Buyer matches', value => number.format(value)],
+  ['winRate', 'Win rate', value => percent.format(value)],
+  ['buyTime', 'Avg. buy time', purchaseTime],
+  ['sellRate', 'Sell rate', value => percent.format(value)],
+]));
 
 window.addEventListener('hashchange', selectView);
 selectView();

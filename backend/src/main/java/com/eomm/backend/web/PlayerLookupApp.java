@@ -1,6 +1,7 @@
 package com.eomm.backend.web;
 
 import com.eomm.backend.analyze.AnalysisApiHandler;
+import com.eomm.backend.provider.DeadlockStats;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpExchange;
@@ -51,9 +52,25 @@ public final class PlayerLookupApp {
                 case "/lookup.css" -> serve(exchange, "lookup.css", "text/css; charset=utf-8");
                 case "/lookup.js" -> serve(exchange, "lookup.js", "text/javascript; charset=utf-8");
                 case "/benchmark.json", "/rolling-benchmarks.json" -> serveBenchmark(exchange, benchmarkFile);
+                case "/hero-stats.json" -> serveStats(exchange, DeadlockStats.HEROES);
+                case "/item-stats.json" -> serveStats(exchange, DeadlockStats.ITEMS);
                 default -> error(exchange, 404, "Page not found");
             }
         }
+    }
+
+    private static void serveStats(HttpExchange exchange, DeadlockStats stats) throws IOException {
+        if (!methodAllowed(exchange, "GET")) {
+            return;
+        }
+        byte[] body;
+        try {
+            body = stats.load().getBytes(StandardCharsets.UTF_8);
+        } catch (IOException exception) {
+            error(exchange, 502, DeadlockStats.UNAVAILABLE);
+            return;
+        }
+        send(exchange, 200, "application/json; charset=utf-8", body);
     }
 
     private void serveBenchmark(HttpExchange exchange, Path file) throws IOException {

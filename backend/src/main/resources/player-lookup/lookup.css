@@ -139,6 +139,15 @@ tbody tr:hover { background: var(--raised); }
 #player-match-stats > .method { margin: 0; padding: 0.55rem 0.95rem; }
 .history-panel :is(th, td) { white-space: nowrap; }
 .history-panel td:nth-child(1) { color: var(--muted); }
+.stats-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; padding: 0.8rem; }
+.stats-controls label { display: grid; gap: 0.25rem; font-size: 0.875rem; }
+.stats-controls input { width: min(16rem, 100%); }
+.stats-status { align-self: center; margin-left: auto; }
+.stats-results > .table-wrap { border-top: 1px solid var(--border); }
+.stats-sort { min-height: 1.75rem; padding: 0; background: transparent; color: inherit; text-align: inherit; white-space: nowrap; }
+.stats-sort:hover { background: transparent; color: var(--accent); }
+.stats-sort span { color: var(--accent); }
+.stats-method { margin-top: 0.85rem; }
 .outcome-win { color: var(--positive); font-weight: 650; }
 .outcome-loss { color: var(--error); font-weight: 650; }
 .outcome-other { color: var(--muted); }
@@ -151,10 +160,15 @@ footer { margin-top: 2rem; padding: 0.85rem 0 1.75rem; border-top: 1px solid var
   .sample-controls { border-top: 1px solid var(--border); }
 }
 
+@media (max-width: 40rem) {
+  .header-content { display: grid; grid-template-columns: 1fr auto; gap: 0.25rem 1rem; padding-top: 0.6rem; }
+  .game-label { grid-area: 1 / 2; }
+  .views { grid-column: 1 / -1; gap: 0.25rem 0.8rem; flex-wrap: wrap; font-size: 0.85rem; }
+  .views a { min-height: 2.65rem; white-space: nowrap; }
+}
+
 @media (max-width: 37rem) {
   .shell { width: min(100% - 1.5rem, 75rem); }
-  .header-content { gap: 1.1rem; min-height: 3.35rem; }
-  .views { gap: 0.8rem; font-size: 0.85rem; }
   .page-heading { margin: 1.4rem 0 1rem; }
   .report-nav { justify-content: space-between; flex-wrap: wrap; gap: 0; }
   .report-nav a { padding-inline: 0.42rem; font-size: 0.79rem; }
@@ -169,6 +183,7 @@ footer { margin-top: 2rem; padding: 0.85rem 0 1.75rem; border-top: 1px solid var
   .lookup-controls { grid-template-columns: minmax(0, 1fr); }
   th, td { padding-inline: 0.62rem; }
   .history-panel table { min-width: 32rem; }
+  .stats-status { flex-basis: 100%; margin-left: 0; }
 }
 
 @media (max-width: 26rem) {

@@ -14,6 +14,8 @@
       <a class="brand" href="#analysis">EOMM<span>Stats</span></a>
       <nav class="views" aria-label="Main navigation">
         <a href="#analysis" data-view="analysis">Analysis</a>
+        <a href="#hero-stats" data-view="hero-stats">Hero Stats</a>
+        <a href="#item-stats" data-view="item-stats">Item Stats</a>
         <a href="#lookup" data-view="lookup">Player Lookup</a>
       </nav>
       <span class="game-label">Deadlock</span>
@@ -21,6 +23,52 @@
   </header>
 
   <main class="shell">
+    <section id="hero-stats-view" aria-labelledby="hero-stats-title" hidden>
+      <div class="page-heading">
+        <h1 id="hero-stats-title">Hero Stats</h1>
+        <p class="muted">Deadlock ranked matches over the last 7 days</p>
+        <p class="muted small stats-window" hidden></p>
+      </div>
+      <div class="surface stats-panel">
+        <div class="stats-controls">
+          <label>Search heroes <input class="stats-search" type="search" autocomplete="off"></label>
+          <span class="stats-status muted small" role="status"></span>
+          <button class="stats-retry" type="button" hidden>Retry</button>
+        </div>
+        <div class="stats-results"></div>
+      </div>
+      <details class="method stats-method">
+        <summary>How hero stats are calculated</summary>
+        <p>Pick share is the hero’s share of all observed player slots. Win rate uses scored appearances. Kills, deaths, assists, damage to players, and final net worth are averaged per appearance. Source <a href="https://api.deadlock-api.com/docs">Deadlock API</a>.</p>
+      </details>
+    </section>
+
+    <section id="item-stats-view" aria-labelledby="item-stats-title" hidden>
+      <div class="page-heading">
+        <h1 id="item-stats-title">Item Stats</h1>
+        <p class="muted">Deadlock ranked matches over the last 7 days</p>
+        <p class="muted small stats-window" hidden></p>
+      </div>
+      <div class="surface stats-panel">
+        <div class="stats-controls">
+          <label>Search items <input class="stats-search" type="search" autocomplete="off"></label>
+          <label>Category <select class="stats-category">
+            <option value="">All categories</option>
+            <option value="weapon">Weapon</option>
+            <option value="vitality">Vitality</option>
+            <option value="spirit">Spirit</option>
+          </select></label>
+          <span class="stats-status muted small" role="status"></span>
+          <button class="stats-retry" type="button" hidden>Retry</button>
+        </div>
+        <div class="stats-results"></div>
+      </div>
+      <details class="method stats-method">
+        <summary>How item stats are calculated</summary>
+        <p>Buyer matches count player appearances with the item. Items need at least 20 buyer matches to appear. Win rate uses scored buyer matches. Buy time is measured from match start. Sell rate is the share of buyer matches in which the item was sold. Purchase timing, hero choice, and match state can all affect the observed win rates. Costs reflect the current item catalog. Source <a href="https://api.deadlock-api.com/docs">Deadlock API</a>.</p>
+      </details>
+    </section>
+
     <div id="analysis-view" hidden>
       <section aria-labelledby="analysis-title">
         <div class="page-heading">

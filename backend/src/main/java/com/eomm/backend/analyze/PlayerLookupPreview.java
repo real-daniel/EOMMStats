@@ -1,5 +1,7 @@
 package com.eomm.backend.analyze;
 
+import com.eomm.backend.provider.DeadlockStats;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -43,6 +45,16 @@ final class PlayerLookupPreview {
         }
         if ("rolling-benchmarks.json".equals(filename)) {
             return PublishedBenchmark.loadRolling();
+        }
+        if ("hero-stats.json".equals(filename) || "item-stats.json".equals(filename)) {
+            DeadlockStats stats = "hero-stats.json".equals(filename) ? DeadlockStats.HEROES : DeadlockStats.ITEMS;
+            var headers = Map.of("content-type", "application/json; charset=utf-8", "cache-control", "no-store");
+            try {
+                return new AnalysisApiHandler.Response(200, headers, stats.load());
+            } catch (IOException exception) {
+                return new AnalysisApiHandler.Response(502, headers,
+                        "{\"error\":\"" + DeadlockStats.UNAVAILABLE + "\"}");
+            }
         }
         String contentType = CONTENT_TYPES.get(filename);
         if (contentType != null) {

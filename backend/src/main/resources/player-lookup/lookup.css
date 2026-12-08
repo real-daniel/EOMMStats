@@ -79,7 +79,6 @@ button:disabled { opacity: 0.62; cursor: wait; }
 .benchmark-body { display: grid; grid-template-columns: minmax(0, 2.3fr) minmax(12rem, 1fr); gap: 1.25rem; padding: 0.35rem 1.15rem 0.85rem; }
 .benchmark-difference { min-width: 0; align-self: stretch; padding: 0.7rem 0 0.7rem 1.15rem; border-left: 1px solid var(--border); }
 .benchmark-difference strong { display: block; margin: 0.16rem 0; font-size: 1.85rem; line-height: 1.2; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; }
-.benchmark-difference .unit { color: var(--muted); font-size: 0.84rem; letter-spacing: 0; }
 .benchmark > details { margin: 0; padding: 0.7rem 1.15rem; border-top: 1px solid var(--border); }
 .benchmark-series { display: grid; gap: 0.65rem; }
 .series-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.15rem 0.8rem; }

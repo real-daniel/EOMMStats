@@ -13,6 +13,7 @@ const historyQueue = document.querySelector('#history-queue');
 const historyOutcome = document.querySelector('#history-outcome');
 const historyCount = document.querySelector('#history-count');
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
+const signedPercent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const sampleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const number = new Intl.NumberFormat();
@@ -191,13 +192,11 @@ function renderBenchmark({ sample, results: benchmark, analyses, matchmaking }) 
   if (gap == null) {
     difference.append(element('p', 'Too few eligible matches to compare both groups.', 'muted small'));
   } else {
-    const value = element('strong', points.format(gap * 100));
-    value.append(element('span', ' percentage points', 'unit'));
-    difference.append(value);
+    difference.append(element('strong', signedPercent.format(gap)));
     if (interval) {
-      const limits = points.format(interval.lower * 100) + ' to ' + points.format(interval.upper * 100);
+      const limits = signedPercent.format(interval.lower) + ' to ' + signedPercent.format(interval.upper);
       difference.append(element('p', '95% confidence interval', 'muted small'),
-        element('p', limits + ' percentage points', 'small'),
+        element('p', limits, 'small'),
         element('p', 'Player-level bootstrap', 'muted small'));
     }
   }
@@ -307,13 +306,7 @@ function showMatchmaking(data) {
   const num = (value) => value == null ? '—' : number.format(value);
   const pct = (value) => value == null ? '—' : percent.format(value);
   const signed = (value) => value == null ? '—' : points.format(value);
-  const rateDifference = (value) => value == null ? '—' : signed(value * 100);
-  const changeInRate = (value) => {
-    if (value == null) return '—';
-    const display = element('span', rateDifference(value));
-    display.append(element('span', 'percentage points', 'cell-detail'));
-    return display;
-  };
+  const rateDifference = (value) => value == null ? '—' : signedPercent.format(value);
   const rate = (events, eligible) => rateCell(eligible ? events / eligible : null, eligible);
   const queue = (result) => result?.queues.find((item) => item.queueId === '1:4');
   const { coverage, lobbyDifficulty, teammateLuck, streakBaseline, returnTiming,
@@ -335,7 +328,7 @@ function showMatchmaking(data) {
     + 'One rank sub-tier counts as one step.');
 
   const luck = teammateLuck.cohortComparisons[0];
-  addReport('lobbies', 'Teammate luck', ['Prior results', 'Ally − opponent win rate (percentage points)', 'Comparable'], [
+  addReport('lobbies', 'Teammate luck', ['Prior results', 'Ally − opponent win rate', 'Comparable'], [
     ['All sampled lobbies', rateDifference(teammateLuck.meanWinRateGap), num(teammateLuck.comparableMatches)],
     ['After two losses', rateDifference(luck?.afterTwoLosses.meanWinRateGap), num(luck?.afterTwoLosses.comparableMatches)],
     ['Other histories', rateDifference(luck?.otherHistories.meanWinRateGap), num(luck?.otherHistories.comparableMatches)],
@@ -381,8 +374,8 @@ function showMatchmaking(data) {
     ['Metric', 'Before', 'After', 'Change'],
     patch ? [
       ['Lobby rank spread', patch.lobbyRankSpread, num, signed],
-      ['Favorite’s predicted win probability', patch.favoriteWinProbability, pct, changeInRate],
-      ['Ranked return within 30 min', patch.returnRate, pct, changeInRate],
+      ['Favorite’s predicted win probability', patch.favoriteWinProbability, pct, rateDifference],
+      ['Ranked return within 30 min', patch.returnRate, pct, rateDifference],
     ].map(([label, metric, display, change]) => [
       label, display(metric.before), display(metric.after), change(metric.change),
     ]) : [], patchDates ? patchDates + ' · Compares equal windows using shared UTC weekday and hour. '

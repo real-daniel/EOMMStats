@@ -73,10 +73,22 @@
               <option value="24h">Last 24 hours</option>
               <option value="7d">Last 7 days</option>
               <option value="patch">Since last patch</option>
+              <option value="custom">Custom range</option>
             </select>
           </div>
           <p id="sample-updated" class="hint" role="status"></p>
         </div>
+      </section>
+      <section id="archive-analysis" class="surface analysis-card" aria-labelledby="archive-title" hidden>
+        <h2 id="archive-title">Filter ranked matches</h2>
+        <form id="archive-form" class="archive-form">
+          <label for="archive-from">From <input id="archive-from" type="datetime-local"></label>
+          <label for="archive-to">Until <input id="archive-to" type="datetime-local"></label>
+          <label for="archive-patch">Patch <select id="archive-patch"><option value="">All patches</option></select></label>
+          <button type="submit">Apply filters</button>
+        </form>
+        <p id="archive-coverage" class="method muted" role="status"></p>
+        <div id="archive-cards" class="matchmaking-grid"></div>
       </section>
       <section id="benchmark" class="surface analysis-card" aria-labelledby="benchmark-title" hidden>
         <h2 id="benchmark-title">Win rate after two losses</h2>

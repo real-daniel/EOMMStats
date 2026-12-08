@@ -17,6 +17,11 @@ const points = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, sign
 const preset = document.querySelector('#sample-preset');
 const sampleGame = document.querySelector('#sample-game');
 const sampleUpdated = document.querySelector('#sample-updated');
+const archiveForm = document.querySelector('#archive-form');
+const archiveFrom = document.querySelector('#archive-from');
+const archiveTo = document.querySelector('#archive-to');
+const archivePatch = document.querySelector('#archive-patch');
+const archiveCoverage = document.querySelector('#archive-coverage');
 const snapshotPaths = {
   deadlock: 'rolling-benchmarks.json',
   league: 'league-benchmark.json',
@@ -25,6 +30,9 @@ const snapshots = new Map();
 const unavailableSnapshots = new Set();
 let refreshTimer;
 let snapshotRequest;
+let archiveRequest;
+let filteredArchive;
+let archiveError = '';
 let activeView;
 
 const queueNames = new Map([
@@ -341,26 +349,39 @@ function selectView() {
     else link.removeAttribute('aria-current');
   }
   stopSnapshotRefresh();
+  archiveRequest?.abort();
   if (view === 'analysis') {
     renderSelectedPreset();
     getSnapshot();
+    if (preset.value === 'custom') loadArchive();
   }
 }
 
 function renderSelectedPreset() {
-  for (const id of ['benchmark', 'streak-lengths', 'win-streaks', 'session-position', 'next-match', 'matchmaking']) {
+  for (const id of ['benchmark', 'streak-lengths', 'win-streaks', 'session-position', 'next-match', 'matchmaking', 'archive-analysis']) {
     document.getElementById(id).hidden = true;
   }
   const league = sampleGame.value === 'league';
-  document.querySelector('#deadlock-sample-controls').hidden = league;
   const report = snapshots.get(sampleGame.value);
   const failed = unavailableSnapshots.has(sampleGame.value);
+  if (preset.value === 'custom') {
+    document.querySelector('#benchmark-sample').textContent = '';
+    sampleUpdated.textContent = '';
+    document.querySelector('#archive-analysis').hidden = false;
+    renderArchive();
+    return;
+  }
   if (!report) {
     document.querySelector('#benchmark-sample').textContent = '';
     sampleUpdated.textContent = failed ? 'The ranked snapshot is currently unavailable.' : 'Loading ranked snapshot…';
     return;
   }
-  if (league) {
+  if (league && !report.snapshots) {
+    if (preset.value !== '7d') {
+      document.querySelector('#benchmark-sample').textContent = 'The League archive is building. A pilot sample is available under Last 7 days.';
+      sampleUpdated.textContent = '';
+      return;
+    }
     sampleUpdated.textContent = report.publishedAt
       ? `Updated ${date.format(new Date(report.publishedAt))} · Refreshes on demand`
       : 'Refreshes on demand';
@@ -371,14 +392,14 @@ function renderSelectedPreset() {
   const patch = report.patch;
   sampleUpdated.textContent = preset.value === 'patch' && patch
     ? `${patch.title} · ${date.format(new Date(patch.publishedAt))}`
-    : `Updated ${date.format(new Date(report.publishedAt))} · Refreshes hourly`;
+    : `Updated ${date.format(new Date(report.publishedAt))} · ${report.buildingCoverage ? 'Building archive coverage' : 'Rolling archive'}`;
   if (result) {
     renderBenchmark(result);
     return;
   }
   const status = preset.value === 'patch' ? report.patchStatus : null;
   document.querySelector('#benchmark-sample').textContent = status === 'waiting'
-    ? 'Waiting for post-patch matches to enter the sample.'
+    ? 'Waiting for enough data to identify the patch boundary.'
     : status === 'outside-supported-window'
       ? 'This patch is older than the 30-day collection window.'
       : 'There are no published ranked matches for this window yet.';
@@ -400,7 +421,7 @@ async function getSnapshot() {
     const report = await response.json();
     if (request.signal.aborted) return;
     const valid = game === 'league'
-      ? report?.game === 'LEAGUE_OF_LEGENDS' && report.sample && report.results && report.matchmaking
+      ? report?.snapshots || report?.game === 'LEAGUE_OF_LEGENDS' && report.sample && report.results && report.matchmaking
       : report?.snapshots;
     if (!valid) throw new Error('Unexpected snapshot format');
     unavailableSnapshots.delete(game);
@@ -421,11 +442,103 @@ async function getSnapshot() {
   }
 }
 
-preset.addEventListener('change', renderSelectedPreset);
+preset.addEventListener('change', () => {
+  archiveRequest?.abort();
+  renderSelectedPreset();
+  if (preset.value === 'custom' && !filteredArchive) loadArchive();
+});
 sampleGame.addEventListener('change', () => {
   stopSnapshotRefresh();
+  archiveRequest?.abort();
+  filteredArchive = undefined;
+  archiveError = '';
+  for (const field of [archiveFrom, archiveTo]) {
+    field.value = '';
+    field.removeAttribute('min');
+    field.removeAttribute('max');
+  }
+  archivePatch.replaceChildren(new Option('All patches', ''));
   renderSelectedPreset();
   getSnapshot();
+  if (preset.value === 'custom') loadArchive();
+});
+
+function localMinute(seconds) {
+  const value = new Date(seconds * 1000);
+  return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+async function loadArchive() {
+  archiveRequest?.abort();
+  const request = new AbortController();
+  archiveRequest = request;
+  archiveError = '';
+  archiveForm.querySelector('button').disabled = true;
+  renderArchive();
+  try {
+    const query = new URLSearchParams({ game: sampleGame.value });
+    if (archiveFrom.value) query.set('from', new Date(archiveFrom.value).toISOString());
+    if (archiveTo.value) query.set('to', new Date(archiveTo.value).toISOString());
+    if (archivePatch.value) query.set('patch', archivePatch.value);
+    const response = await fetch('archive-analysis.json?' + query, { signal: request.signal });
+    const report = await response.json();
+    if (request.signal.aborted) return;
+    if (!response.ok) throw new Error(report.error ?? 'The archive is temporarily unavailable.');
+    filteredArchive = report;
+    const patch = archivePatch.value;
+    archivePatch.replaceChildren(new Option('All patches', ''),
+      ...report.patches.map(value => new Option(value, value)));
+    archivePatch.value = patch;
+    for (const field of [archiveFrom, archiveTo]) {
+      field.min = localMinute(report.availableFrom);
+      field.max = localMinute(report.availableUntil);
+    }
+    if (!archiveFrom.value) archiveFrom.value = localMinute(report.start);
+    if (!archiveTo.value) archiveTo.value = localMinute(report.end);
+  } catch (error) {
+    if (!request.signal.aborted) archiveError = error.message;
+  } finally {
+    if (archiveRequest === request) {
+      archiveForm.querySelector('button').disabled = false;
+      if (!request.signal.aborted) renderArchive();
+    }
+  }
+}
+
+function renderArchive() {
+  const output = document.querySelector('#archive-cards');
+  const report = filteredArchive;
+  if (!report) {
+    output.replaceChildren();
+    archiveCoverage.textContent = archiveError || 'Loading archived matches…';
+    return;
+  }
+  const range = date.formatRange(new Date(report.start * 1000), new Date(report.end * 1000));
+  const coverageRange = date.formatRange(new Date(report.availableFrom * 1000), new Date(report.availableUntil * 1000));
+  const context = report.platform ? report.platform + ' · ' + queueName(report.queueId) + ' · ' : '';
+  archiveCoverage.textContent = (archiveError ? archiveError + ' Showing the previous result. ' : '')
+    + context + range + ' · ' + number.format(report.matches) + ' matches. Archive coverage ' + coverageRange + '.';
+  const display = value => value == null ? '—' : percent.format(value);
+  const past = (label, value) => [label, display(value.rate), number.format(value.eligible)];
+  const afterGames = value => display(value.rate) + ' (' + number.format(value.eligible) + ')';
+  output.replaceChildren(
+    analysisCard('Win rate after two losses', ['Prior results', 'Win rate', 'Observations'], [
+      past('After two losses', report.afterTwoLosses), past('Other histories', report.otherHistories),
+    ], 'The selected dates apply to the measured match. Earlier matches in the archive establish the streak.'),
+    analysisCard('Win rate by streak length', ['Previous games', 'After losses (n)', 'After wins (n)'],
+      report.byLossStreak.map((losses, index) => [
+        index === 3 ? '3+' : String(index), afterGames(losses), afterGames(report.byWinStreak[index]),
+      ]), 'Each streak uses earlier observed matches from the same queue.'),
+    analysisCard('Return after the match ends', ['Follow-up', 'After a win (n)', 'After a loss (n)'],
+      report.returnTiming.map(group => [
+        group.minutes < 60 ? group.minutes + ' min' : group.minutes / 60 + ' hr',
+        afterGames(group.afterWin), afterGames(group.afterLoss),
+      ]), 'Counts another observed ranked start. The full follow-up must fit inside the archive.'),
+  );
+}
+archiveForm.addEventListener('submit', event => {
+  event.preventDefault();
+  loadArchive();
 });
 
 window.addEventListener('hashchange', selectView);

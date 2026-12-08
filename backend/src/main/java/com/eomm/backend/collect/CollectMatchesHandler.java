@@ -141,7 +141,11 @@ public final class CollectMatchesHandler implements RequestHandler<CollectMatche
     }
 
     JsonNode riotLadderPage(URI platform, int queueId) {
-        String path = "/lol/league/v4/entries/" + LeagueRankSnapshots.queueType(queueId) + "/GOLD/II?page=1";
+        return riotLadderPage(platform, queueId, "GOLD");
+    }
+
+    JsonNode riotLadderPage(URI platform, int queueId, String tier) {
+        String path = "/lol/league/v4/entries/" + LeagueRankSnapshots.queueType(queueId) + "/" + tier + "/II?page=1";
         return get(platform.resolve(path), Game.LEAGUE_OF_LEGENDS, "X-Riot-Token", riotApiKey);
     }
 

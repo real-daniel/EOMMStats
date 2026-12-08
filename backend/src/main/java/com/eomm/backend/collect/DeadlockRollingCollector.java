@@ -30,6 +30,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -49,7 +50,10 @@ public final class DeadlockRollingCollector {
         }
         try (var s3 = S3Client.builder().httpClientBuilder(UrlConnectionHttpClient.builder()).build()) {
             var storage = new S3Storage(s3, args[0]);
-            var report = collect(Instant.now(), fetchPatch(), storage, DeadlockCohortCollector::fetchDetails);
+            Instant now = Instant.now();
+            JsonNode feed = fetchPatchFeed();
+            var report = collect(now, latestPatch(feed, now), storage, DeadlockCohortCollector::fetchDetails,
+                    feed, index -> new ArchiveStorage(s3, args[0]).put(ArchiveIndex.DEADLOCK_KEY, index));
             storage.publish(report);
             System.out.println("Published ranked presets: " + report.snapshots().keySet());
         }
@@ -61,7 +65,12 @@ public final class DeadlockRollingCollector {
 
     static Report collect(Instant now, Patch patch, HourSource source, RankedMatchEvidence.Source details)
             throws IOException, InterruptedException {
-        Instant end = now.minus(90, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.HOURS);
+        return collect(now, patch, source, details, null, null);
+    }
+
+    private static Report collect(Instant now, Patch patch, HourSource source, RankedMatchEvidence.Source details,
+                                  JsonNode patchFeed, ArchivePublisher publisher) throws IOException, InterruptedException {
+        Instant end = ArchiveIndex.completedThrough(now);
         var ranges = new LinkedHashMap<String, Range>();
         ranges.put("12h", new Range(end.minus(12, ChronoUnit.HOURS), end));
         ranges.put("24h", new Range(end.minus(24, ChronoUnit.HOURS), end));
@@ -84,6 +93,13 @@ public final class DeadlockRollingCollector {
             Instant before = patchAt.minusSeconds(patchWindow).truncatedTo(ChronoUnit.HOURS);
             if (before.isBefore(earliest)) {
                 earliest = before;
+            }
+        }
+        if (publisher != null) {
+            Instant context = ranges.values().stream().map(Range::start)
+                    .min(Comparator.naturalOrder()).orElseThrow().minus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.HOURS);
+            if (context.isBefore(earliest)) {
+                earliest = context;
             }
         }
         var hours = new ArrayList<Hour>();
@@ -152,6 +168,27 @@ public final class DeadlockRollingCollector {
                 }
             }
         }
+        if (publisher != null) {
+            var history = merge(new Range(earliest, end), hours, now);
+            var patches = new TreeMap<Long, String>();
+            for (JsonNode entry : patchFeed) {
+                if (isPatch(entry)) {
+                    Instant published = Instant.parse(entry.path("pub_date").asText());
+                    if (published.isBefore(end)) {
+                        patches.put(published.getEpochSecond(), label(entry));
+                    }
+                }
+            }
+            long start = ranges.values().stream().map(Range::start).min(Comparator.naturalOrder())
+                    .orElseThrow().getEpochSecond();
+            var current = patches.lastEntry();
+            publisher.publish(ArchiveIndex.build("DEADLOCK", null, DeadlockCohortCollector.QUEUE, start,
+                    end.getEpochSecond(), now, current == null ? null : current.getValue(), history.histories(),
+                    List.of(), match -> {
+                        var at = patches.floorEntry(match.startedAtEpochSeconds());
+                        return at == null ? null : at.getValue();
+                    }, match -> evidence.end(match.id())));
+        }
         return new Report(now.toString(), patch, patchStatus, snapshots);
     }
 
@@ -197,23 +234,20 @@ public final class DeadlockRollingCollector {
         return new DeadlockCohortCollector.Sample(manifest, histories);
     }
 
-    private static Patch fetchPatch() throws IOException, InterruptedException {
+    private static JsonNode fetchPatchFeed() throws IOException, InterruptedException {
         var request = HttpRequest.newBuilder(URI.create(PATCH_FEED)).timeout(Duration.ofSeconds(20)).GET().build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofByteArray());
         if (response.statusCode() != 200) {
             throw new IOException("Deadlock patch feed returned HTTP " + response.statusCode());
         }
-        return latestPatch(JSON.readTree(response.body()), Instant.now());
+        return JSON.readTree(response.body());
     }
 
     static Patch latestPatch(JsonNode feed, Instant now) throws IOException {
         Patch latest = null;
         for (JsonNode entry : feed) {
             String title = entry.path("title").asText().strip();
-            String label = title.toLowerCase(Locale.ROOT);
-            if (!"forum".equals(entry.path("source").asText())
-                    && !label.matches(".*\\b(update|patch|hotfix)\\b.*")
-                    && !label.matches("^\\d{1,2}[-/]\\d{1,2}[-/]\\d{2,4}.*")) {
+            if (!isPatch(entry)) {
                 continue;
             }
             Instant published = Instant.parse(entry.path("pub_date").asText());
@@ -225,6 +259,18 @@ public final class DeadlockRollingCollector {
             throw new IOException("No update was available from the Deadlock patch feed");
         }
         return latest;
+    }
+
+    private static boolean isPatch(JsonNode entry) {
+        String title = entry.path("title").asText().strip().toLowerCase(Locale.ROOT);
+        return "forum".equals(entry.path("source").asText())
+                || title.matches(".*\\b(update|patch|hotfix)\\b.*")
+                || title.matches("^\\d{1,2}[-/]\\d{1,2}[-/]\\d{2,4}.*");
+    }
+
+    private static String label(JsonNode entry) {
+        return entry.path("title").asText().strip() + " (" + Instant.parse(entry.path("pub_date").asText())
+                .atOffset(java.time.ZoneOffset.UTC).toLocalDate() + ")";
     }
 
     private static DeadlockCohortCollector.Pages fetchHour(Instant from, Instant until)
@@ -300,6 +346,11 @@ public final class DeadlockRollingCollector {
     @FunctionalInterface
     interface HourSource {
         DeadlockCohortCollector.Pages hour(Instant from, Instant until) throws IOException, InterruptedException;
+    }
+
+    @FunctionalInterface
+    private interface ArchivePublisher {
+        void publish(ArchiveIndex index) throws IOException;
     }
 
     record Range(Instant start, Instant end) {}

@@ -25,10 +25,10 @@ final class LeagueMatchV5 {
         String id = ProviderJson.text(row.path("metadata").path("matchId"), "metadata.matchId");
         JsonNode info = row.path("info");
         boolean unscored = RiotMatchFields.unscored(info);
-        long millis = ProviderJson.nonnegative(info.path("gameStartTimestamp"), "info.gameStartTimestamp");
-        if (millis == 0 && unscored) {
+        if (unscored && info.path("gameStartTimestamp").asLong(0) == 0) {
             return null;
         }
+        long millis = ProviderJson.nonnegative(info.path("gameStartTimestamp"), "info.gameStartTimestamp");
         String queue = Long.toString(ProviderJson.nonnegative(info.path("queueId"), "info.queueId"));
         if (millis < 1_000 || !requiredQueue.equals(queue)) {
             throw new IllegalArgumentException("Riot match has an invalid start or unexpected queue: " + id);

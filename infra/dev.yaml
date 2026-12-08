@@ -187,7 +187,10 @@ Resources:
                 Resource:
                   - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/latest/benchmark.json'
                   - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/rolling/snapshots/latest.json'
+                  - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/rolling/archive/index-v1.json.gz'
                   - !Sub 'arn:${AWS::Partition}:s3:::${AnalysisArtifactBucket}/analyses/league/latest.json'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${AnalysisArtifactBucket}/analyses/league/archive/latest.json'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${AnalysisArtifactBucket}/analyses/league/archive/index-v1.json.gz'
         - !If
           - LookupPreviewEnabled
           - PolicyName: RequestRankedSampleRefresh
@@ -207,7 +210,7 @@ Resources:
     Metadata:
       com.aws.cloudformation.Context:
         why: Runs Java analytics and serves the optional development preview and published game snapshots.
-        must: The preview receives a credential digest only. League access is limited to the latest aggregate report.
+        must: The preview receives a credential digest only. Archive access is limited to aggregate snapshots and filter indexes.
     Properties:
       FunctionName: !Sub '${AWS::StackName}-analysis'
       Runtime: java21

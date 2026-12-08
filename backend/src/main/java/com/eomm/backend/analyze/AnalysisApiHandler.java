@@ -105,6 +105,9 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
                 }
                 return error(415, "Send a JSON request body");
             }
+            if ("GET".equals(method) && "/preview/archive-analysis.json".equals(path)) {
+                return ArchivePreview.query(event.path("queryStringParameters"));
+            }
             return "GET".equals(method) ? preview.serve(path) : error(404, "Page not found");
         }
         if (!"POST".equals(method)) {

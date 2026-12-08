@@ -100,6 +100,14 @@ The hosted **Analysis** tab offers **Last 12 hours**, **Last 24 hours**, **Last 
 
 The first rolling run backfills the missing hours; subsequent runs reuse the cached batches. A failed run leaves the previous published snapshot available and any completed hours can be reused. GitHub can disable schedules on inactive public repositories. The same workflow can be dispatched manually from the repository’s Actions tab.
 
+### Filter the rolling archives
+
+Both games share **Last 12 hours**, **Last 24 hours**, **Last 7 days**, **Since last patch**, and **Custom range**. Custom ranges support minute-level bounds and a patch selector inside the currently published coverage. Win rates by prior streak and match-end return rates use observations outside the selected dates when the archive has the relevant history or follow-up. The protected preview returns aggregate counts. Match rows, rosters, and Riot identifiers stay in S3.
+
+The active range reaches back to the earlier of seven days ago and the current patch, with earlier data for comparisons and recent streak context. Deadlock keeps using its cached hourly batches. League's **Refresh League ranked archive** workflow runs twice an hour and can be dispatched manually. It starts with NA Solo/Duo, tracking a fixed panel selected from Bronze through Diamond. The collector adds new matches by ID, revisits the preceding two hours for late records, and extends older coverage by up to a day each run. It timestamps League patch boundaries from the earliest observed match after seeing both versions. Until then, it searches up to 30 days back. Both collectors use completed UTC hours that ended at least 90 minutes earlier. The League UI reports when coverage is still building.
+
+The archive publishes compact filter indexes to private S3. Refreshes advance the coverage checkpoint after the referenced match partitions are written. The UI reads the newest successful report and exposes the covered dates. A Riot development key requires renewal every 24 hours. Scheduled runs read `RIOT_API_KEY` from GitHub Actions.
+
 The aggregate also reports win rates by prior win streak and by match number within an observed ranked session. The session analysis treats a gap of at least 90 minutes between starts as a new session and excludes sessions that may have started before the sample. A third analysis compares how often another observed ranked match starts within 60 minutes after a win versus a loss. It counts only prior matches with the full follow-up window inside the sample. The timer starts at the previous match's start, so it includes time spent playing that match. None of these measures identify how the matchmaker made its decisions.
 
 The **Matchmaking patterns** cards use up to 200 players per preset with at least three scored ranked matches. The collector selects them deterministically, enriches their matches in batches, and includes separate evidence counts on each card. The net-worth timeline uses up to 144 sampled matches per preset and reports rates at the provider's 9- and 15-minute checkpoints. Return timing measures observed ranked starts after the previous match ends, at 30 minutes, 2 hours, and 8 hours. Teammate luck uses up to 10 older, completed matches per roster member and smooths their win rates toward 50%. Expected win rates use earlier completed matches with similar pre-match team rank gaps. They are retrospective estimates for the observed sample.
@@ -156,7 +164,7 @@ Rank comparisons require snapshots for all ten players in the match's platform a
 
 Add the Riot key to the repository's Actions secrets under `RIOT_API_KEY`. Run **Collect League ranked pilot** from the Actions tab and pick NA1 or EUW1 and the ranked queue. It samples up to five active players from the first Gold II ladder page, with up to 12 matches per player from the prior seven days and up to eight timelines. This verifies the collector on a small convenience sample.
 
-After a successful run, the workflow publishes the latest aggregate to the private artifact bucket at `analyses/league/latest.json`. The hosted **Analysis → League of Legends** view loads it automatically. The run summary also links to that run's archived report. Collection starts manually so a development key can be refreshed before a run.
+After a successful run, the workflow publishes the pilot aggregate to the private artifact bucket at `analyses/league/latest.json`. The hosted preview can show it under **Last 7 days** while the rolling League archive is starting. The run summary also links to that run's archived report.
 
 ## Streak outcome analysis
 

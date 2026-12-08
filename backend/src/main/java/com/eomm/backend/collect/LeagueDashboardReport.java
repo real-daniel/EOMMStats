@@ -21,6 +21,14 @@ record LeagueDashboardReport(String game, String publishedAt, Sample sample, Ran
                   int distinctPlayers, long cappedHistories, long remakes, long rankedRosterObservations,
                   int usableTimelines) {}
 
+    LeagueDashboardReport withPatchComparison(PatchComparisonEndpoint.Result patch) {
+        var data = matchmaking;
+        return new LeagueDashboardReport(game, publishedAt, sample, results,
+                new RollingMatchmakingAnalyses.Report(data.coverage(), data.lobbyDifficulty(), data.teammateLuck(),
+                        data.streakBaseline(), data.returnTiming(), data.matchShape(), patch, data.sessionMatchmaking(),
+                        data.lobbyPatterns()));
+    }
+
     static LeagueDashboardReport from(LeagueRankedCollector.Output output) {
         var source = output.sample();
         var inputs = output.analysisInputs();

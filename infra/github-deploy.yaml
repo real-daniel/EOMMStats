@@ -104,6 +104,7 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:s3:::${MatchDataBucket}/cohorts/deadlock/ranked/rolling/hours/v1/*'
                   - !Sub 'arn:${AWS::Partition}:s3:::${MatchDataBucket}/cohorts/deadlock/ranked/rolling/snapshots/latest.json'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${MatchDataBucket}/cohorts/deadlock/ranked/rolling/archive/index-v1.json.gz'
               - Sid: ReplaceOnlyAnalysisCode
                 Effect: Allow
                 Action:

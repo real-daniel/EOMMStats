@@ -36,7 +36,13 @@ final class PublishedBenchmark {
     }
 
     static AnalysisApiHandler.Response loadLeague() {
-        return load(System.getenv("LEAGUE_REPORT_BUCKET"), "analyses/league/latest.json", MAX_ROLLING_BYTES,
+        String bucket = System.getenv("LEAGUE_REPORT_BUCKET");
+        var archive = load(bucket, com.eomm.backend.collect.LeagueArchiveCollector.LATEST, MAX_ROLLING_BYTES,
+                data -> data.path("snapshots").isObject());
+        if (archive.statusCode() == 200) {
+            return archive;
+        }
+        return load(bucket, "analyses/league/latest.json", MAX_ROLLING_BYTES,
                 data -> hasResults(data) && "LEAGUE_OF_LEGENDS".equals(data.path("game").asText())
                         && data.path("matchmaking").isObject());
     }

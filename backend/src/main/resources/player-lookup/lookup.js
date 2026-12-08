@@ -41,8 +41,6 @@ let activeTopic = 'overview';
 let lastPreset = preset.value;
 let lookupMatches = [];
 const reportLinks = [...document.querySelectorAll('[data-report]')];
-const indexMetrics = Object.fromEntries([...document.querySelectorAll('[data-metric]')]
-  .map(node => [node.dataset.metric, node]));
 
 const queueNames = new Map([
   ['1:1', 'Standard'], ['1:4', 'Ranked'], ['4:1', 'Street Brawl'],
@@ -69,14 +67,6 @@ function message(node, text) {
 
 function displayRate(value) {
   return value == null ? '—' : percent.format(value);
-}
-
-function setIndexMetric(key, value, label, eligible) {
-  const metric = indexMetrics[key];
-  message(metric, value == null ? '' : displayRate(value) + ' ' + label);
-  if (value != null && eligible != null) {
-    metric.append(element('span', number.format(eligible) + ' eligible', 'cell-detail'));
-  }
 }
 
 function rateBar(value) {
@@ -197,22 +187,21 @@ function renderBenchmark({ sample, results: benchmark, analyses, matchmaking }) 
   const interval = benchmark.playerResamplingInterval;
   const gap = benchmark.winRateDifference;
   const difference = document.querySelector('#benchmark-difference');
-  difference.replaceChildren(element('span', 'Win-rate difference', 'muted small'));
+  difference.replaceChildren(element('span', 'Observed win-rate difference', 'muted small'));
   if (gap == null) {
     difference.append(element('p', 'Too few eligible matches to compare both groups.', 'muted small'));
   } else {
     const value = element('strong', points.format(gap * 100));
-    value.append(element('span', ' pp', 'unit'));
+    value.append(element('span', ' percentage points', 'unit'));
     difference.append(value);
     if (interval) {
-      const limits = points.format(interval.lower * 100) + ' to ' + points.format(interval.upper * 100) + ' pp';
-      difference.append(element('p', limits, 'small'),
-        element('p', '95% interval from resampling players', 'muted small'));
+      const limits = points.format(interval.lower * 100) + ' to ' + points.format(interval.upper * 100);
+      difference.append(element('p', '95% confidence interval', 'muted small'),
+        element('p', limits + ' percentage points', 'small'),
+        element('p', 'Player-level bootstrap', 'muted small'));
     }
   }
   document.querySelector('#benchmark').hidden = false;
-  const afterThree = benchmark.streakLengths?.find(group => group.priorLosses === 3);
-  setIndexMetric('streaks', afterThree?.winRate, 'win rate after 3+ losses', afterThree?.observations);
   if (benchmark.streakLengths?.length) {
     renderRates('#streak-lengths', '#streak-length-rates', benchmark.streakLengths.map(group => [
       group.priorLosses === 3 ? '3+ losses' : group.priorLosses + (group.priorLosses === 1 ? ' loss' : ' losses'), group,
@@ -309,7 +298,6 @@ function analysisCard(title, columns, rows, detail, topic) {
 
 function showMatchmaking(data) {
   const section = document.querySelector('#matchmaking');
-  for (const key of ['sessions', 'lobbies', 'matches']) message(indexMetrics[key], '');
   if (!data) {
     document.querySelector('#matchmaking-cards').replaceChildren();
     document.querySelector('#matchmaking-coverage').textContent = 'Waiting for the enriched ranked snapshot.';
@@ -318,19 +306,18 @@ function showMatchmaking(data) {
   }
   const num = (value) => value == null ? '—' : number.format(value);
   const pct = (value) => value == null ? '—' : percent.format(value);
-  const pp = (value) => value == null ? '—' : points.format(value * 100) + ' pp';
   const signed = (value) => value == null ? '—' : points.format(value);
+  const rateDifference = (value) => value == null ? '—' : signed(value * 100);
+  const changeInRate = (value) => {
+    if (value == null) return '—';
+    const display = element('span', rateDifference(value));
+    display.append(element('span', 'percentage points', 'cell-detail'));
+    return display;
+  };
   const rate = (events, eligible) => rateCell(eligible ? events / eligible : null, eligible);
   const queue = (result) => result?.queues.find((item) => item.queueId === '1:4');
   const { coverage, lobbyDifficulty, teammateLuck, streakBaseline, returnTiming,
     matchShape, patchComparison, sessionMatchmaking, lobbyPatterns } = data;
-  const afterLoss = returnTiming.find(group => group.minutes === 30)?.afterLoss;
-  const repeats = queue(lobbyPatterns)?.summary.repeatOpponents;
-  setIndexMetric('sessions', afterLoss?.eligible ? afterLoss.returned / afterLoss.eligible : null,
-    'return within 30 min of a loss', afterLoss?.eligible);
-  setIndexMetric('lobbies', repeats?.eligibleAssignments ? repeats.assignmentsWithRepeat / repeats.eligibleAssignments : null,
-    'with a repeat opponent', repeats?.eligibleAssignments);
-  setIndexMetric('matches', matchShape.overall.stomps.rate, 'stomp rate', matchShape.overall.stomps.eligibleMatches);
   let sample = num(coverage.panelPlayers) + ' sampled players · ' + num(coverage.playerMatches)
     + ' player-matches · ' + num(coverage.completeRosterObservations) + ' with a full roster';
   if (coverage.failedEnrichmentBatches) sample += ' · Some provider requests failed';
@@ -348,20 +335,21 @@ function showMatchmaking(data) {
     + 'One rank sub-tier counts as one step.');
 
   const luck = teammateLuck.cohortComparisons[0];
-  addReport('lobbies', 'Teammate luck', ['Prior results', 'Ally − opponent win rate', 'Comparable'], [
-    ['All sampled lobbies', pp(teammateLuck.meanWinRateGap), num(teammateLuck.comparableMatches)],
-    ['After two losses', pp(luck?.afterTwoLosses.meanWinRateGap), num(luck?.afterTwoLosses.comparableMatches)],
-    ['Other histories', pp(luck?.otherHistories.meanWinRateGap), num(luck?.otherHistories.comparableMatches)],
+  addReport('lobbies', 'Teammate luck', ['Prior results', 'Ally − opponent win rate (percentage points)', 'Comparable'], [
+    ['All sampled lobbies', rateDifference(teammateLuck.meanWinRateGap), num(teammateLuck.comparableMatches)],
+    ['After two losses', rateDifference(luck?.afterTwoLosses.meanWinRateGap), num(luck?.afterTwoLosses.comparableMatches)],
+    ['Other histories', rateDifference(luck?.otherHistories.meanWinRateGap), num(luck?.otherHistories.comparableMatches)],
   ], num(teammateLuck.matches) + ' distinct lobbies sampled. Rates use up to 10 earlier completed ranked matches per roster member, with smoothing toward 50%.');
 
   const baseline = queue(streakBaseline);
-  addReport('streaks', 'Streaks vs. shuffled outcomes', ['Run type', 'Observed', 'Expected', '95% range'],
+  addReport('streaks', 'Streaks vs. shuffled outcomes', ['Run type', 'Observed', 'Expected', '95% null interval'],
     baseline ? [
       ['Win runs', baseline.winRuns], ['Loss runs', baseline.lossRuns], ['Alternating runs', baseline.alternatingRuns],
     ].map(([label, run]) => [label, num(run.observed), num(run.expected),
       run.nullLower95 == null ? '—' : num(run.nullLower95) + '–' + num(run.nullUpper95)]) : [],
     baseline ? 'Runs of ' + streakBaseline.minimumRunLength + '+ matches across ' + num(baseline.eligiblePlayers)
-      + ' eligible players. The shuffle preserves each player’s win total.' : 'The shuffle preserves each player’s win total.');
+      + ' eligible players. The null interval comes from shuffling outcomes while preserving each player’s win total.'
+      : 'The shuffle preserves each player’s win total.');
 
   addReport('sessions', 'Return after the match ends', ['Follow-up', 'After a win', 'After a loss'],
     returnTiming.map(({ minutes, afterWin, afterLoss }) => [
@@ -393,8 +381,8 @@ function showMatchmaking(data) {
     ['Metric', 'Before', 'After', 'Change'],
     patch ? [
       ['Lobby rank spread', patch.lobbyRankSpread, num, signed],
-      ['Estimated favorite win chance', patch.favoriteWinProbability, pct, pp],
-      ['Ranked return within 30 min', patch.returnRate, pct, pp],
+      ['Favorite’s predicted win probability', patch.favoriteWinProbability, pct, changeInRate],
+      ['Ranked return within 30 min', patch.returnRate, pct, changeInRate],
     ].map(([label, metric, display, change]) => [
       label, display(metric.before), display(metric.after), change(metric.change),
     ]) : [], patchDates ? patchDates + ' · Compares equal windows using shared UTC weekday and hour. '
@@ -407,10 +395,10 @@ function showMatchmaking(data) {
     ['Other matches', session.otherMatches],
     ...session.positions.map(({ position, group }) => ['Session match ' + position + (position === 4 ? '+' : ''), group]),
   ] : [];
-  addReport('sessions', 'First match back and session position', ['Group', 'Win rate', 'Expected'],
+  addReport('sessions', 'First match back and session position', ['Group', 'Observed win rate', 'Predicted win probability'],
     reference.map(([label, group]) => [label, rate(group.wins, group.scoredMatches),
       rateCell(group.averageExpectedWinProbability, group.forecastObservations)]),
-    'Sessions use a 90-minute gap. Expected win rates use rank differences and earlier completed matches. '
+    'Sessions use a 90-minute gap. Pre-match predictions use rank differences and earlier completed matches. '
       + 'Short windows may lack the lookback to identify a 24-hour break.');
 
   const lobby = queue(lobbyPatterns);
@@ -437,12 +425,8 @@ function selectView() {
   activeTopic = reportLinks.some(link => link.dataset.report === topic) ? topic : 'overview';
   if (view === activeView) {
     if (view === 'analysis') {
-      const fromIndex = document.activeElement?.closest('#report-index');
       applyTopic();
-      if (activeTopic !== previousTopic) {
-        if (fromIndex) reportLinks.find(link => link.dataset.report === activeTopic).focus({ preventScroll: true });
-        window.scrollTo(0, 0);
-      }
+      if (activeTopic !== previousTopic) window.scrollTo(0, 0);
     }
     return;
   }
@@ -475,7 +459,6 @@ function applyTopic() {
   document.getElementById('report-scope').hidden = !scopeUnavailable;
   document.getElementById('archive-analysis').classList.toggle('topic-hidden', scopeUnavailable);
   document.getElementById('benchmark').classList.toggle('topic-hidden', !overview);
-  document.getElementById('report-index').hidden = !overview || custom || sampleSummary.hidden;
   for (const panel of document.querySelectorAll('[data-topic]')) {
     panel.classList.toggle('topic-hidden', panel.dataset.topic !== topic);
   }

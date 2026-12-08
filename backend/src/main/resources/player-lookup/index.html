@@ -81,7 +81,7 @@
         </div>
         <details class="method">
           <summary>How this comparison works</summary>
-          <p>“After two losses” includes longer losing streaks. Each eligible player-match counts once. Shared matches and gaps in the provider’s data can influence the comparison.</p>
+          <p>“After two losses” includes longer losing streaks. Each eligible player-match counts once. The difference subtracts the win rate for other histories from the rate after two or more losses. Shared matches and gaps in the provider’s data can influence the comparison.</p>
         </details>
       </section>
 
@@ -121,16 +121,6 @@
           <p id="matchmaking-coverage" class="muted small"></p>
         </div>
         <div id="matchmaking-cards" class="report-grid"></div>
-      </section>
-
-      <section id="report-index" class="report-section" aria-labelledby="report-index-title" hidden>
-        <div class="section-heading"><h2 id="report-index-title">Explore ranked reports</h2></div>
-        <div class="surface report-index">
-          <a href="#analysis/streaks"><strong>Streaks</strong><span>Win rates by streak length and outcomes against a shuffled baseline</span><span class="index-metric" data-metric="streaks"></span><span aria-hidden="true">→</span></a>
-          <a href="#analysis/sessions"><strong>Sessions</strong><span>Match position, first match back, and when players return</span><span class="index-metric" data-metric="sessions"></span><span aria-hidden="true">→</span></a>
-          <a href="#analysis/lobbies"><strong>Lobbies</strong><span>Rank spread, teammate history, and repeat opponents</span><span class="index-metric" data-metric="lobbies"></span><span aria-hidden="true">→</span></a>
-          <a href="#analysis/matches"><strong>Match trends</strong><span>Stomps, comebacks, early exits, and patch comparisons</span><span class="index-metric" data-metric="matches"></span><span aria-hidden="true">→</span></a>
-        </div>
       </section>
     </div>
 

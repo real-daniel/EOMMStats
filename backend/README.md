@@ -40,6 +40,12 @@ The [`eomm-ci` template](../infra/github-deploy.yaml) defines a private artifact
 
 To release backend code, open the repository's **Actions** tab, select **Deploy EOMM dev**, and choose **Run workflow** on `main`. The workflow builds the JAR, uploads it to a unique S3 key, reviews a CloudFormation code-only change set, and tests the deployed streak endpoint. Its AWS role comes from the GitHub repository variable `EOMM_DEV_DEPLOY_ROLE_ARN`, which holds the `GitHubDeployRoleArn` output from `eomm-ci`. Changes to the infrastructure template are applied separately with a CloudFormation change set.
 
+### Pull request previews
+
+Opening or updating a pull request from a branch in this repository builds a preview in the project's selected Region. The workflow summary and the PR deployment link point to the password-protected dashboard. The same URL appears in the `PreviewUrl` output of the `eomm-preview-pr-<number>` CloudFormation stack. Closing or merging the PR removes its preview stack.
+
+The shared `eomm-preview-ci` stack uses [pr-preview-ci.yaml](../infra/pr-preview-ci.yaml). An operator publishes [pr-preview.yaml](../infra/pr-preview.yaml) to `templates/pr-preview.yaml` in the preview artifact bucket. The GitHub `aws-preview` environment is restricted to `main`. Its `PREVIEW_SETTINGS` variable holds the stack outputs as camel-case keys plus `matchDataBucket`. Its `PREVIEW_AUTH_DIGEST` secret holds the SHA-256 digest of the Base64-encoded preview username and password in `username:password` format. Use a preview-only login. The dashboard can read the published archive and benchmarks.
+
 ## Analysis API
 
 The shared `AnalysisApiHandler` consumes API Gateway HTTP API payload format 2.0. Use `POST /analyses/{type}` with a JSON body and a `type` from the following table. The response is JSON. Invalid input receives HTTP `400` and an unknown analysis type receives HTTP `404`.

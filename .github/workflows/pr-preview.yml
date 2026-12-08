@@ -1,0 +1,143 @@
+name: AWS pull request preview
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, closed]
+
+permissions: {}
+concurrency:
+  group: eomm-preview-pr-${{ github.event.number }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # Only this job checks out the PR. It has no cloud credentials, deployment secrets, or shared build cache.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build and test the pull request
+        run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml clean verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: preview-jar
+          path: backend/target/eomm-backend-0.1.0-SNAPSHOT.jar
+          if-no-files-found: error
+          retention-days: 1
+
+  preview:
+    needs: build
+    if: >-
+      ${{ always() && !cancelled() && github.event.pull_request.head.repo.full_name == github.repository
+          && (needs.build.result == 'success' || github.event.action == 'closed') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      deployments: write
+      id-token: write
+      pull-requests: read
+    environment:
+      name: aws-preview
+      deployment: false
+    env:
+      AWS_REGION: us-east-2
+      AWS_PAGER: ''
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      ACTION: ${{ github.event.action }}
+    steps:
+      - id: current
+        name: Check the pull request still matches this event
+        run: |
+          read -r state sha < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.state, .head.sha] | @tsv')
+          if [[ "$ACTION" == closed && "$state" == closed ]] ||
+             [[ "$ACTION" != closed && "$state" == open && "$sha" == "$HEAD_SHA" ]]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: steps.current.outputs.active == 'true' && github.event.action != 'closed'
+        with:
+          name: preview-jar
+      - uses: aws-actions/configure-aws-credentials@a7f813323b74cca5ad725a7438839cc3654d731d # v6
+        if: steps.current.outputs.active == 'true'
+        with:
+          role-to-assume: ${{ fromJSON(vars.PREVIEW_SETTINGS).githubRoleArn }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: eomm-preview-${{ github.run_id }}
+      - name: Deploy or remove the AWS preview
+        if: steps.current.outputs.active == 'true'
+        env:
+          SETTINGS: ${{ vars.PREVIEW_SETTINGS }}
+          AUTH_DIGEST: ${{ secrets.PREVIEW_AUTH_DIGEST }}
+        run: |
+          set -euo pipefail
+          stack="eomm-preview-pr-$PR"
+          environment="preview-pr-$PR"
+          log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if aws cloudformation describe-stacks --stack-name "$stack" > /dev/null 2> stack-error; then
+            exists=true
+          elif grep -Fq "Stack with id $stack does not exist" stack-error; then
+            exists=false
+          else
+            cat stack-error >&2
+            exit 1
+          fi
+          if [[ "$ACTION" == closed ]]; then
+            if [[ "$exists" == true ]]; then
+              aws cloudformation delete-stack --stack-name "$stack"
+              aws cloudformation wait stack-delete-complete --stack-name "$stack"
+            fi
+            gh api --paginate "repos/$GITHUB_REPOSITORY/deployments?environment=$environment" --jq '.[].id' |
+              while read -r deployment; do
+                gh api --method POST "repos/$GITHUB_REPOSITORY/deployments/$deployment/statuses" \
+                  -f state=inactive -f log_url="$log_url" > /dev/null
+              done
+            exit 0
+          fi
+
+          [[ "$AUTH_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          bucket=$(jq -er .artifactBucket <<<"$SETTINGS")
+          archive=$(jq -er .matchDataBucket <<<"$SETTINGS")
+          template=$(jq -er .templateUrl <<<"$SETTINGS")
+          stack_role=$(jq -er .stackRoleArn <<<"$SETTINGS")
+          runtime_role=$(jq -er .runtimeRoleArn <<<"$SETTINGS")
+          key="previews/$PR/$HEAD_SHA/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/backend.jar"
+          aws s3api put-object --bucket "$bucket" --key "$key" --body eomm-backend-0.1.0-SNAPSHOT.jar > /dev/null
+          parameters=(
+            "ParameterKey=ArtifactBucket,ParameterValue=$bucket"
+            "ParameterKey=ArtifactKey,ParameterValue=$key"
+            "ParameterKey=MatchDataBucket,ParameterValue=$archive"
+            "ParameterKey=ExecutionRoleArn,ParameterValue=$runtime_role"
+            "ParameterKey=PreviewAuthDigest,ParameterValue=$AUTH_DIGEST"
+          )
+          if [[ "$exists" == true ]]; then
+            aws cloudformation update-stack --stack-name "$stack" --template-url "$template" \
+              --role-arn "$stack_role" --parameters "${parameters[@]}" > /dev/null
+            aws cloudformation wait stack-update-complete --stack-name "$stack"
+          else
+            aws cloudformation create-stack --stack-name "$stack" --template-url "$template" \
+              --role-arn "$stack_role" --parameters "${parameters[@]}" --on-failure DELETE > /dev/null
+            aws cloudformation wait stack-create-complete --stack-name "$stack"
+          fi
+          url=$(aws cloudformation describe-stacks --stack-name "$stack" \
+            --query "Stacks[0].Outputs[?OutputKey=='PreviewUrl'].OutputValue | [0]" --output text)
+          status=$(curl --silent --show-error --retry 2 --max-time 25 --output /dev/null --write-out '%{http_code}' "$url")
+          [[ "$status" == 401 ]]
+          deployment=$(jq -n --arg ref "$HEAD_SHA" --arg env "$environment" \
+            '{ref:$ref, environment:$env, auto_merge:false, required_contexts:[],
+              production_environment:false, transient_environment:true}' |
+            gh api --method POST "repos/$GITHUB_REPOSITORY/deployments" --input - --jq .id)
+          gh api --method POST "repos/$GITHUB_REPOSITORY/deployments/$deployment/statuses" \
+            -f state=success -f environment_url="$url" -f log_url="$log_url" > /dev/null
+          echo "[Open the AWS preview]($url)" >> "$GITHUB_STEP_SUMMARY"

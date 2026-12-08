@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101619">
+  <meta name="theme-color" content="#15171b">
   <title>EOMMStats · Deadlock</title>
   <link rel="stylesheet" href="lookup.css">
   <script src="lookup.js" defer></script>
@@ -11,58 +11,25 @@
 <body>
   <header class="site-header">
     <div class="shell header-content">
-      <a class="brand" href="./index.html">EOMM<span>Stats</span></a>
+      <a class="brand" href="#analysis">EOMM<span>Stats</span></a>
+      <nav class="views" aria-label="Main navigation">
+        <a href="#analysis" data-view="analysis">Analysis</a>
+        <a href="#lookup" data-view="lookup">Player Lookup</a>
+      </nav>
       <span class="game-label">Deadlock</span>
     </div>
   </header>
 
   <main class="shell">
-    <nav class="views" aria-label="EOMMStats views">
-      <a href="#lookup" data-view="lookup" aria-current="page">Player Lookup</a>
-      <a href="#analysis" data-view="analysis">Analysis</a>
-    </nav>
-    <div id="lookup-view">
-    <section class="lookup" aria-labelledby="page-title">
-      <h1 id="page-title">Player lookup</h1>
-      <p class="intro">Explore recent Deadlock matches and compare what happened after two consecutive losses.</p>
-      <form id="lookup-form" class="surface lookup-form">
-        <label for="steam-id">Steam profile or ID</label>
-        <div class="lookup-controls">
-          <input id="steam-id" name="steamId" type="text" placeholder="e.g. steamcommunity.com/id/yourname" required
-                 maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="id-help">
-          <button type="submit">Look up player</button>
-        </div>
-        <p id="id-help" class="hint">Paste a Steam profile URL or enter the custom name after /id/. Numeric Steam IDs also work.</p>
-        <p id="lookup-status" class="lookup-status" role="status" hidden></p>
-        <p id="lookup-error" class="lookup-status error" role="alert" hidden></p>
-      </form>
-    </section>
-
-    <section id="results" aria-labelledby="results-title" hidden>
-      <div class="section-heading">
-        <h2 id="results-title">Observed match history</h2>
-        <p id="sample-details" class="muted"></p>
-      </div>
-      <div id="queue-results" class="queue-results"></div>
-      <div class="surface history-panel">
-        <h3>Recent matches</h3>
-        <div class="table-wrap" tabindex="0" aria-label="Recent match table">
-          <table>
-            <thead><tr><th scope="col">Match</th><th scope="col">Played</th><th scope="col">Queue</th><th scope="col">Result</th><th scope="col">Comparison group</th></tr></thead>
-            <tbody id="match-rows"></tbody>
-          </table>
-        </div>
-      </div>
-      <p class="method muted">Each queue uses its own history. Unscored matches are skipped, and the first two scored matches in each queue establish the starting history.</p>
-    </section>
-    </div>
     <div id="analysis-view" hidden>
-      <section class="lookup" aria-labelledby="analysis-title">
-        <h1 id="analysis-title">Deadlock ranked analysis</h1>
-        <p id="benchmark-sample" class="intro"></p>
-        <div class="surface preset-form">
-          <div id="deadlock-sample-controls" class="sample-controls">
-            <label for="sample-preset">Ranked sample</label>
+      <section aria-labelledby="analysis-title">
+        <div class="page-heading">
+          <div>
+            <h1 id="analysis-title">Ranked matchmaking</h1>
+            <p id="sample-updated" class="muted small" role="status"></p>
+          </div>
+          <div class="sample-controls">
+            <label for="sample-preset">Sample window</label>
             <select id="sample-preset">
               <option value="12h">Last 12 hours</option>
               <option value="24h">Last 24 hours</option>
@@ -71,51 +38,115 @@
               <option value="custom">Custom range</option>
             </select>
           </div>
-          <p id="sample-updated" class="hint" role="status"></p>
+        </div>
+        <p id="benchmark-sample" class="sample-state muted" role="status" hidden></p>
+        <dl id="sample-summary" class="sample-summary surface" hidden></dl>
+      </section>
+
+      <section id="archive-analysis" aria-labelledby="archive-title" hidden>
+        <div class="surface archive-controls">
+          <h2 id="archive-title">Filter ranked matches</h2>
+          <form id="archive-form" class="archive-form">
+            <label for="archive-from">From <input id="archive-from" type="datetime-local"></label>
+            <label for="archive-to">Until <input id="archive-to" type="datetime-local"></label>
+            <label for="archive-patch">Patch <select id="archive-patch"><option value="">All patches</option></select></label>
+            <button type="submit">Apply filters</button>
+          </form>
+          <p id="archive-coverage" class="method muted" role="status"></p>
+        </div>
+        <div id="archive-cards" class="report-grid spaced"></div>
+      </section>
+
+      <section id="benchmark" class="surface benchmark" aria-labelledby="benchmark-title" hidden>
+        <div class="panel-head">
+          <h2 id="benchmark-title">Win rate after two losses</h2>
+          <p class="muted small">Ranked matches grouped by the player’s prior results</p>
+        </div>
+        <div class="benchmark-body">
+          <div id="benchmark-rates"></div>
+          <div id="benchmark-difference" class="benchmark-difference"></div>
+        </div>
+        <details class="method">
+          <summary>How this comparison works</summary>
+          <p>“After two losses” includes longer losing streaks. Each eligible player-match counts once. Shared matches and gaps in the provider’s data can influence the comparison.</p>
+        </details>
+      </section>
+
+      <section id="analysis-streaks" class="report-section" aria-labelledby="streaks-title" hidden>
+        <div class="section-heading"><h2 id="streaks-title">Streaks and sessions</h2></div>
+        <div class="report-grid">
+          <section id="streak-lengths" class="surface report-panel" aria-labelledby="streak-lengths-title" hidden>
+            <h3 id="streak-lengths-title">Win rate by prior loss streak</h3>
+            <div id="streak-length-rates"></div>
+          </section>
+          <section id="win-streaks" class="surface report-panel" aria-labelledby="win-streaks-title" hidden>
+            <h3 id="win-streaks-title">Win rate by prior win streak</h3>
+            <div id="win-streak-rates"></div>
+          </section>
+          <section id="session-position" class="surface report-panel" aria-labelledby="session-position-title" hidden>
+            <h3 id="session-position-title">Win rate by match number in a session</h3>
+            <div id="session-position-rates"></div>
+            <details class="method">
+              <summary>Session definition</summary>
+              <p>A gap of at least 90 minutes between observed ranked starts begins a new session. Sessions that may have started before the sample are excluded.</p>
+            </details>
+          </section>
+          <section id="next-match" class="surface report-panel" aria-labelledby="next-match-title" hidden>
+            <h3 id="next-match-title">Another ranked start within 60 min</h3>
+            <div id="next-match-rates"></div>
+            <details class="method">
+              <summary>Follow-up window</summary>
+              <p>The hour starts at the beginning of the prior match. Each observation needs a full hour of follow-up.</p>
+            </details>
+          </section>
         </div>
       </section>
-      <section id="archive-analysis" class="surface analysis-card" aria-labelledby="archive-title" hidden>
-        <h2 id="archive-title">Filter ranked matches</h2>
-        <form id="archive-form" class="archive-form">
-          <label for="archive-from">From <input id="archive-from" type="datetime-local"></label>
-          <label for="archive-to">Until <input id="archive-to" type="datetime-local"></label>
-          <label for="archive-patch">Patch <select id="archive-patch"><option value="">All patches</option></select></label>
-          <button type="submit">Apply filters</button>
-        </form>
-        <p id="archive-coverage" class="method muted" role="status"></p>
-        <div id="archive-cards" class="matchmaking-grid"></div>
-      </section>
-      <section id="benchmark" class="surface analysis-card" aria-labelledby="benchmark-title" hidden>
-        <h2 id="benchmark-title">Win rate after two losses</h2>
-        <div id="benchmark-rates" class="queue-results"></div>
-        <p id="benchmark-difference" class="method"></p>
-        <p class="method muted">Each player-match counts once. Shared matches and gaps in the provider’s data can influence the comparison.</p>
-      </section>
-      <section id="streak-lengths" class="surface analysis-card" aria-labelledby="streak-lengths-title" hidden>
-        <h2 id="streak-lengths-title">Win rate by prior loss streak</h2>
-        <div id="streak-length-rates" class="queue-results"></div>
-      </section>
-      <section id="win-streaks" class="surface analysis-card" aria-labelledby="win-streaks-title" hidden>
-        <h2 id="win-streaks-title">Win rate by prior win streak</h2>
-        <div id="win-streak-rates" class="queue-results"></div>
-      </section>
-      <section id="session-position" class="surface analysis-card" aria-labelledby="session-position-title" hidden>
-        <h2 id="session-position-title">Win rate by match number in a session</h2>
-        <div id="session-position-rates" class="queue-results"></div>
-        <p class="method muted">A gap of 90 minutes between observed ranked starts begins a new session. Sessions that may have started before the sample are excluded.</p>
-      </section>
-      <section id="next-match" class="surface analysis-card" aria-labelledby="next-match-title" hidden>
-        <h2 id="next-match-title">Another ranked match after a win or loss</h2>
-        <div id="next-match-rates" class="queue-results"></div>
-        <p class="method muted">The 60-minute window starts when the prior match begins, so it includes time spent in that match. The rates use only observations with a full hour left in the sample.</p>
-      </section>
-      <section id="matchmaking" aria-labelledby="matchmaking-title" hidden>
-        <h2 id="matchmaking-title">Matchmaking patterns</h2>
-        <p id="matchmaking-coverage" class="method muted"></p>
-        <div id="matchmaking-cards" class="matchmaking-grid"></div>
+
+      <section id="matchmaking" class="report-section" aria-labelledby="matchmaking-title" hidden>
+        <div class="section-heading">
+          <h2 id="matchmaking-title">Lobby and match patterns</h2>
+          <p id="matchmaking-coverage" class="muted small"></p>
+        </div>
+        <div id="matchmaking-cards" class="report-grid"></div>
       </section>
     </div>
-    <footer class="muted">Match histories from the <a href="https://api.deadlock-api.com/docs/">Deadlock API</a> can have gaps.</footer>
+
+    <div id="lookup-view" hidden>
+      <section aria-labelledby="page-title">
+        <div class="page-heading"><h1 id="page-title">Player lookup</h1></div>
+        <form id="lookup-form" class="surface lookup-form">
+          <label for="steam-id">Steam profile or ID</label>
+          <div class="lookup-controls">
+            <input id="steam-id" name="steamId" type="text" placeholder="steamcommunity.com/id/yourname" required
+                   maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="id-help">
+            <button type="submit">Look up player</button>
+          </div>
+          <p id="id-help" class="hint">Accepts a Steam profile URL, custom name, or numeric Steam ID.</p>
+          <p id="lookup-status" class="lookup-status" role="status" hidden></p>
+          <p id="lookup-error" class="lookup-status error" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <section id="results" class="report-section" aria-labelledby="results-title" hidden>
+        <div class="section-heading">
+          <h2 id="results-title">Recent matches</h2>
+          <p id="sample-details" class="muted small"></p>
+        </div>
+        <div class="surface history-panel table-wrap" tabindex="0" role="region" aria-label="Recent matches">
+          <table>
+            <thead><tr><th scope="col">Match ID</th><th scope="col">Played</th><th scope="col">Queue</th><th scope="col">Result</th><th scope="col">Prior results</th></tr></thead>
+            <tbody id="match-rows"></tbody>
+          </table>
+        </div>
+        <div id="queue-results" class="report-grid spaced"></div>
+        <details class="method">
+          <summary>Which matches count toward the comparison?</summary>
+          <p>Each queue uses its own history. Unscored matches are skipped, and the first two scored matches in each queue establish the starting history.</p>
+        </details>
+      </section>
+    </div>
+
+    <footer class="small muted">Source <a href="https://api.deadlock-api.com/docs/">Deadlock API</a> · Match histories may have gaps.</footer>
   </main>
 </body>
 </html>

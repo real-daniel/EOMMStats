@@ -13,10 +13,14 @@ const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFrac
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const sampleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const number = new Intl.NumberFormat();
+const decimals = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const points = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const preset = document.querySelector('#sample-preset');
 const sampleUpdated = document.querySelector('#sample-updated');
+const sampleState = document.querySelector('#benchmark-sample');
+const sampleSummary = document.querySelector('#sample-summary');
 const archiveForm = document.querySelector('#archive-form');
+const archiveSubmit = archiveForm.querySelector('button');
 const archiveFrom = document.querySelector('#archive-from');
 const archiveTo = document.querySelector('#archive-to');
 const archivePatch = document.querySelector('#archive-patch');
@@ -27,6 +31,7 @@ let refreshTimer;
 let snapshotRequest;
 let archiveRequest;
 let filteredArchive;
+let filteredPatch;
 let archiveError = '';
 let activeView;
 
@@ -53,19 +58,56 @@ function message(node, text) {
   node.hidden = !text;
 }
 
-function rate(label, data, className, action = 'won') {
-  const block = element('div', undefined, `rate ${className}`);
-  const display = data.winRate === null ? '—' : percent.format(data.winRate);
-  block.append(element('span', label, 'rate-label'), element('strong', display));
-  if (data.winRate !== null) {
-    const bar = element('progress');
-    bar.max = 1;
-    bar.value = data.winRate;
-    bar.setAttribute('aria-label', label);
-    block.append(bar);
+function displayRate(value) {
+  return value == null ? '—' : percent.format(value);
+}
+
+function rateBar(value) {
+  const bar = element('progress');
+  bar.max = 1;
+  bar.value = value;
+  bar.setAttribute('aria-hidden', 'true');
+  return bar;
+}
+
+function rateCell(value, observations) {
+  const cell = element('div', undefined, observations == null ? 'rate-cell' : undefined);
+  if (observations == null && value != null) cell.append(rateBar(value));
+  cell.append(element('span', displayRate(value)));
+  if (observations != null) {
+    cell.append(element('span', number.format(observations) + ' eligible', 'cell-detail'));
   }
-  block.append(element('span', `${number.format(data.wins)} of ${number.format(data.matches)} ${action}`, 'count'));
-  return block;
+  return cell;
+}
+
+function renderSummary(metrics, start, end) {
+  const entries = [...metrics, ['Match dates', date.formatRange(start, end), 'range-value']];
+  sampleSummary.replaceChildren(...entries.map(([label, value, className]) => {
+    const item = element('div');
+    item.append(element('dt', label), element('dd', value, className));
+    return item;
+  }));
+  sampleSummary.hidden = false;
+}
+
+function benchmarkSeries(groups) {
+  const series = element('div', undefined, 'benchmark-series');
+  for (const [label, group, className] of groups) {
+    const row = element('div', undefined, 'series-row ' + className);
+    row.append(element('span', label), element('strong', displayRate(group.winRate)));
+    const track = element('div', undefined, 'series-track');
+    track.setAttribute('aria-hidden', 'true');
+    if (group.winRate != null) track.append(rateBar(group.winRate));
+    let sample = number.format(group.wins) + ' wins / ' + number.format(group.observations) + ' eligible';
+    if (group.players != null) sample += ' · ' + number.format(group.players) + ' players';
+    row.append(track, element('span', sample, 'series-count muted small'));
+    series.append(row);
+  }
+  const axis = element('div', undefined, 'series-axis');
+  axis.setAttribute('aria-hidden', 'true');
+  for (const label of ['0%', '50%', '100%']) axis.append(element('span', label));
+  series.append(axis);
+  return series;
 }
 
 function showLookup({ history, streakOutcomes, matchLimit }) {
@@ -78,18 +120,16 @@ function showLookup({ history, streakOutcomes, matchLimit }) {
   const cards = streakOutcomes.queues.map((queue) => {
     for (const id of queue.afterTwoLosses.matchIds) groups.set(id, 'After two losses');
     for (const id of queue.otherHistories.matchIds) groups.set(id, 'Other histories');
-    const card = element('article', undefined, 'surface queue-card');
-    card.append(element('h3', queueName(queue.queueId)),
-      rate('After two losses', queue.afterTwoLosses, 'streak'),
-      rate('Other histories', queue.otherHistories, 'comparison'));
-    return card;
+    return analysisCard(queueName(queue.queueId), ['Prior results', 'Win rate', 'Wins', 'Eligible'], [
+      ['After two losses', queue.afterTwoLosses], ['Other histories', queue.otherHistories],
+    ].map(([label, group]) => [label, displayRate(group.winRate), number.format(group.wins), number.format(group.matches)]));
   });
 
   const rows = history.matches.toReversed().map((match) => {
     const row = element('tr');
     row.append(element('td', match.id), element('td', date.format(match.startedAtEpochSeconds * 1000)),
       element('td', queueName(match.queueId)), element('td', outcomeNames[match.outcome], `outcome-${match.outcome.toLowerCase()}`),
-      element('td', groups.get(match.id) ?? 'Not counted', 'muted'));
+      element('td', groups.get(match.id) ?? '—', 'muted'));
     return row;
   });
   queueResults.replaceChildren(...cards);
@@ -99,55 +139,57 @@ function showLookup({ history, streakOutcomes, matchLimit }) {
   const sampleRange = sampleDate.formatRange(firstPlayed, lastPlayed);
   sampleDetails.textContent = `Steam account ${history.player.playerId} · ${history.matches.length} of up to ${matchLimit} recent matches · ${sampleRange}`;
   results.hidden = false;
-  message(status, `Loaded ${history.matches.length} matches. Results are below.`);
+  message(status, `Loaded ${history.matches.length} recent matches.`);
 }
 
 function renderBenchmark({ sample, results: benchmark, analyses, matchmaking }) {
-  const dateRange = date.formatRange(new Date(sample.startInclusive), new Date(sample.endExclusive));
-  const summary = `${dateRange} · ${number.format(sample.normalizedMatches)} ranked matches · ${number.format(sample.distinctPlayers)}`;
-  document.querySelector('#benchmark-sample').textContent = summary + ' players';
-  const groups = [
-    ['After two losses', benchmark.afterTwoLosses, 'streak'],
+  message(sampleState, '');
+  renderSummary([
+    ['Ranked matches', number.format(sample.normalizedMatches)],
+    ['Players observed', number.format(sample.distinctPlayers)],
+  ], new Date(sample.startInclusive), new Date(sample.endExclusive));
+  document.querySelector('#benchmark-rates').replaceChildren(benchmarkSeries([
+    ['After two or more losses', benchmark.afterTwoLosses, 'streak'],
     ['Other histories', benchmark.otherHistories, 'comparison'],
-  ];
-  const cards = groups.map(([label, group, className]) => {
-    const card = element('div', undefined, 'surface queue-card');
-    card.append(rate(label, { ...group, matches: group.observations }, className));
-    card.append(element('p', `${number.format(group.players)} contributing players`, 'method muted'));
-    return card;
-  });
-  document.querySelector('#benchmark-rates').replaceChildren(...cards);
+  ]));
   const interval = benchmark.playerResamplingInterval;
   const gap = benchmark.winRateDifference;
-  let detail = 'The sample has too few eligible matches to compare both groups.';
-  if (gap !== null) {
-    detail = `Win-rate difference: ${points.format(gap * 100)} percentage points.`;
+  const difference = document.querySelector('#benchmark-difference');
+  difference.replaceChildren(element('span', 'Win-rate difference', 'muted small'));
+  if (gap == null) {
+    difference.append(element('p', 'Too few eligible matches to compare both groups.', 'muted small'));
+  } else {
+    const value = element('strong', points.format(gap * 100));
+    value.append(element('span', ' pp', 'unit'));
+    difference.append(value);
     if (interval) {
-      detail += ` Player-resampling interval (95%): ${points.format(interval.lower * 100)} to ${points.format(interval.upper * 100)} points.`;
+      const limits = points.format(interval.lower * 100) + ' to ' + points.format(interval.upper * 100) + ' pp';
+      difference.append(element('p', limits, 'small'),
+        element('p', '95% interval from resampling players', 'muted small'));
     }
   }
-  document.querySelector('#benchmark-difference').textContent = detail;
   document.querySelector('#benchmark').hidden = false;
   if (benchmark.streakLengths?.length) {
-    renderRates('#streak-lengths', '#streak-length-rates', benchmark.streakLengths.map((group) => {
-      const label = group.priorLosses === 3 ? '3+ prior losses'
-        : `${group.priorLosses} prior ${group.priorLosses === 1 ? 'loss' : 'losses'}`;
-      return [label, group];
-    }));
+    renderRates('#streak-lengths', '#streak-length-rates', benchmark.streakLengths.map(group => [
+      group.priorLosses === 3 ? '3+ losses' : group.priorLosses + (group.priorLosses === 1 ? ' loss' : ' losses'), group,
+    ]));
   }
   showAdditionalAnalyses(analyses);
+  document.getElementById('analysis-streaks').hidden = !document.querySelector('#analysis-streaks .report-panel:not([hidden])');
   showMatchmaking(matchmaking);
 }
 
-function renderRates(section, results, groups, action, detail) {
-  const cards = groups.map(([label, group]) => {
-    const card = element('div', undefined, 'surface queue-card');
-    card.append(rate(label, { ...group, matches: group.observations }, 'comparison', action));
-    if (detail) card.append(element('p', detail(group), 'method muted'));
-    return card;
+function renderRates(section, results, groups, returnRates = false) {
+  const panel = document.querySelector(section);
+  const columns = returnRates ? ['Prior result', 'Return rate', 'Returned', 'Eligible', 'Excluded']
+    : ['Group', 'Win rate', 'Wins', 'Eligible'];
+  const rows = groups.map(([label, group]) => {
+    const row = [label, rateCell(group.winRate), number.format(group.wins), number.format(group.observations)];
+    if (returnRates) row.push(number.format(group.censored));
+    return row;
   });
-  document.querySelector(results).replaceChildren(...cards);
-  document.querySelector(section).hidden = false;
+  document.querySelector(results).replaceChildren(dataTable(panel.querySelector('h3').textContent, columns, rows));
+  panel.hidden = false;
 }
 
 function showAdditionalAnalyses(analyses) {
@@ -170,42 +212,54 @@ function showAdditionalAnalyses(analyses) {
     ].map(([label, group]) => [label, {
       winRate: group.returnRate, observations: group.eligible, wins: group.returned, censored: group.censored,
     }]);
-    renderRates('#next-match', '#next-match-rates', groups, 'started another match',
-      (group) => `${number.format(group.censored)} excluded near the end of the sample`);
+    renderRates('#next-match', '#next-match-rates', groups, true);
   }
 }
 
-function analysisCard(title, columns, rows, detail) {
-  const card = element('article', undefined, 'surface');
-  const heading = element('h3', title);
-  card.append(heading);
-  if (rows.length) {
-    const table = element('table');
-    table.setAttribute('aria-label', title);
-    const header = element('thead');
-    const headerRow = element('tr');
-    for (const column of columns) {
-      const cell = element('th', column);
-      cell.scope = 'col';
-      headerRow.append(cell);
-    }
-    header.append(headerRow);
-    const body = element('tbody');
-    for (const [label, ...values] of rows) {
-      const row = element('tr');
-      const cell = element('th', label);
-      cell.scope = 'row';
-      row.append(cell, ...values.map((value) => element('td', value)));
-      body.append(row);
-    }
-    table.append(header, body);
-    const wrap = element('div', undefined, 'table-wrap');
-    wrap.append(table);
-    card.append(wrap);
-  } else {
-    card.append(element('p', 'Too little data for this sample.', 'method'));
+function dataTable(title, columns, rows) {
+  const table = element('table', undefined, 'data-table');
+  table.setAttribute('aria-label', title);
+  const header = element('thead');
+  const headerRow = element('tr');
+  for (const column of columns) {
+    const cell = element('th', column);
+    cell.scope = 'col';
+    headerRow.append(cell);
   }
-  card.append(element('p', detail, 'method muted'));
+  header.append(headerRow);
+  const body = element('tbody');
+  for (const [label, ...values] of rows) {
+    const row = element('tr');
+    const labelCell = element('th', label);
+    labelCell.scope = 'row';
+    row.append(labelCell);
+    for (const value of values) {
+      const cell = element('td');
+      if (value instanceof Node) cell.append(value);
+      else cell.textContent = value;
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  table.append(header, body);
+  const wrap = element('div', undefined, 'table-wrap');
+  wrap.append(table);
+  return wrap;
+}
+
+function analysisCard(title, columns, rows, detail) {
+  const card = element('article', undefined, 'surface report-panel');
+  card.append(element('h3', title));
+  if (rows.length) {
+    card.append(dataTable(title, columns, rows));
+  } else {
+    card.append(element('p', 'No eligible observations in this sample.', 'method'));
+  }
+  if (detail) {
+    const method = element('details', undefined, 'method');
+    method.append(element('summary', 'Method and coverage'), element('p', detail));
+    card.append(method);
+  }
   return card;
 }
 
@@ -221,7 +275,7 @@ function showMatchmaking(data) {
   const pct = (value) => value == null ? '—' : percent.format(value);
   const pp = (value) => value == null ? '—' : points.format(value * 100) + ' pp';
   const signed = (value) => value == null ? '—' : points.format(value);
-  const rate = (events, eligible) => eligible ? pct(events / eligible) + ' (' + num(eligible) + ')' : '—';
+  const rate = (events, eligible) => rateCell(eligible ? events / eligible : null, eligible);
   const queue = (result) => result?.queues.find((item) => item.queueId === '1:4');
   const { coverage, lobbyDifficulty, teammateLuck, streakBaseline, returnTiming,
     matchShape, patchComparison, sessionMatchmaking, lobbyPatterns } = data;
@@ -235,12 +289,13 @@ function showMatchmaking(data) {
     ['Mean teammate rank', lobbyDifficulty.teammateMeanRank],
     ['Mean opponent rank', lobbyDifficulty.opponentMeanRank],
     ['Lobby rank spread', lobbyDifficulty.lobbyRankSpread],
-  ].map(([label, metric]) => [label, num(metric.afterTwoLosses), num(metric.otherHistories), signed(metric.difference)]),
+  ].map(([label, metric]) => [label, metric.afterTwoLosses == null ? '—' : decimals.format(metric.afterTwoLosses),
+    metric.otherHistories == null ? '—' : decimals.format(metric.otherHistories), signed(metric.difference)]),
   num(lobbyDifficulty.comparablePlayers) + ' players had comparable observations at the same displayed rank, patch and UTC hour. '
     + 'One rank sub-tier counts as one step.'));
 
   const luck = teammateLuck.cohortComparisons[0];
-  cards.push(analysisCard('Teammate luck', ['Focal player history', 'Ally − opponent win rate', 'Comparable'], [
+  cards.push(analysisCard('Teammate luck', ['Prior results', 'Ally − opponent win rate', 'Comparable'], [
     ['All sampled lobbies', pp(teammateLuck.meanWinRateGap), num(teammateLuck.comparableMatches)],
     ['After two losses', pp(luck?.afterTwoLosses.meanWinRateGap), num(luck?.afterTwoLosses.comparableMatches)],
     ['Other histories', pp(luck?.otherHistories.meanWinRateGap), num(luck?.otherHistories.comparableMatches)],
@@ -255,7 +310,7 @@ function showMatchmaking(data) {
     baseline ? 'Runs of ' + streakBaseline.minimumRunLength + '+ matches across ' + num(baseline.eligiblePlayers)
       + ' eligible players. The shuffle preserves each player’s win total.' : 'The shuffle preserves each player’s win total.'));
 
-  cards.push(analysisCard('Return after the match ends', ['Follow-up', 'After a win (n)', 'After a loss (n)'],
+  cards.push(analysisCard('Return after the match ends', ['Follow-up', 'After a win', 'After a loss'],
     returnTiming.map(({ minutes, afterWin, afterLoss }) => [
       minutes < 60 ? minutes + ' min' : minutes / 60 + ' hr',
       rate(afterWin.returned, afterWin.eligible), rate(afterLoss.returned, afterLoss.eligible),
@@ -299,10 +354,9 @@ function showMatchmaking(data) {
     ['Other matches', session.otherMatches],
     ...session.positions.map(({ position, group }) => ['Session match ' + position + (position === 4 ? '+' : ''), group]),
   ] : [];
-  cards.push(analysisCard('First match back and session position', ['Group', 'Win rate (n)', 'Expected (n)'],
+  cards.push(analysisCard('First match back and session position', ['Group', 'Win rate', 'Expected'],
     reference.map(([label, group]) => [label, rate(group.wins, group.scoredMatches),
-      group.averageExpectedWinProbability == null ? '—'
-        : pct(group.averageExpectedWinProbability) + ' (' + num(group.forecastObservations) + ')']),
+      rateCell(group.averageExpectedWinProbability, group.forecastObservations)]),
     'Sessions use a 90-minute gap. Expected win rates use rank differences and earlier completed matches. '
       + 'Short windows may lack the lookback to identify a 24-hour break.'));
 
@@ -313,7 +367,7 @@ function showMatchmaking(data) {
       String(fromHourUtc).padStart(2, '0') + ':00–' + String(untilHourUtc).padStart(2, '0') + ':00 UTC', summary,
     ]),
   ] : [];
-  cards.push(analysisCard('Repeat opponents and party coverage', ['Start time', 'Repeat opponents (n)', 'Rank spread'],
+  cards.push(analysisCard('Repeat opponents and party coverage', ['Start time', 'Repeat opponents', 'Rank spread'],
     bands.map(([label, group]) => [label, rate(group.repeatOpponents.assignmentsWithRepeat,
       group.repeatOpponents.eligibleAssignments), num(group.rankSpread.meanRankSpread)]),
   'Rematches use the prior 24 hours of each sampled history. '
@@ -324,7 +378,7 @@ function showMatchmaking(data) {
 }
 
 function selectView() {
-  const view = window.location.hash === '#analysis' ? 'analysis' : 'lookup';
+  const view = window.location.hash === '#lookup' ? 'lookup' : 'analysis';
   if (view === activeView) return;
   activeView = view;
   for (const link of document.querySelectorAll('[data-view]')) {
@@ -343,37 +397,38 @@ function selectView() {
 }
 
 function renderSelectedPreset() {
-  for (const id of ['benchmark', 'streak-lengths', 'win-streaks', 'session-position', 'next-match', 'matchmaking', 'archive-analysis']) {
+  for (const id of ['benchmark', 'analysis-streaks', 'streak-lengths', 'win-streaks', 'session-position', 'next-match', 'matchmaking', 'archive-analysis', 'sample-summary']) {
     document.getElementById(id).hidden = true;
   }
   const report = snapshot;
   if (preset.value === 'custom') {
-    document.querySelector('#benchmark-sample').textContent = '';
+    message(sampleState, '');
     sampleUpdated.textContent = '';
     document.querySelector('#archive-analysis').hidden = false;
     renderArchive();
     return;
   }
   if (!report) {
-    document.querySelector('#benchmark-sample').textContent = '';
-    sampleUpdated.textContent = snapshotUnavailable ? 'The ranked snapshot is currently unavailable.' : 'Loading ranked snapshot…';
+    message(sampleState, '');
+    sampleUpdated.textContent = '';
+    message(sampleState, snapshotUnavailable ? 'The ranked snapshot is currently unavailable.' : 'Loading ranked snapshot…');
     return;
   }
   const result = report.snapshots[preset.value];
   const patch = report.patch;
   sampleUpdated.textContent = preset.value === 'patch' && patch
     ? `${patch.title} · ${date.format(new Date(patch.publishedAt))}`
-    : `Updated ${date.format(new Date(report.publishedAt))} · Rolling archive`;
+    : `Updated ${date.format(new Date(report.publishedAt))}` + (snapshotUnavailable ? ' · Showing the last available snapshot' : '');
   if (result) {
     renderBenchmark(result);
     return;
   }
   const status = preset.value === 'patch' ? report.patchStatus : null;
-  document.querySelector('#benchmark-sample').textContent = status === 'waiting'
+  message(sampleState, status === 'waiting'
     ? 'Waiting for enough data to identify the patch boundary.'
     : status === 'outside-supported-window'
       ? 'This patch is older than the 30-day collection window.'
-      : 'There are no published ranked matches for this window yet.';
+      : 'There are no published ranked matches for this window yet.');
 }
 
 function stopSnapshotRefresh() {
@@ -420,7 +475,7 @@ async function loadArchive() {
   const request = new AbortController();
   archiveRequest = request;
   archiveError = '';
-  archiveForm.querySelector('button').disabled = true;
+  archiveSubmit.disabled = true;
   renderArchive();
   try {
     const query = new URLSearchParams();
@@ -432,7 +487,8 @@ async function loadArchive() {
     if (request.signal.aborted) return;
     if (!response.ok) throw new Error(report.error ?? 'The archive is temporarily unavailable.');
     filteredArchive = report;
-    const patch = archivePatch.value;
+    const patch = query.get('patch') ?? '';
+    filteredPatch = patch;
     archivePatch.replaceChildren(new Option('All patches', ''),
       ...report.patches.map(value => new Option(value, value)));
     archivePatch.value = patch;
@@ -446,7 +502,7 @@ async function loadArchive() {
     if (!request.signal.aborted) archiveError = error.message;
   } finally {
     if (archiveRequest === request) {
-      archiveForm.querySelector('button').disabled = false;
+      archiveSubmit.disabled = false;
       if (!request.signal.aborted) renderArchive();
     }
   }
@@ -460,27 +516,34 @@ function renderArchive() {
     archiveCoverage.textContent = archiveError || 'Loading archived matches…';
     return;
   }
-  const range = date.formatRange(new Date(report.start * 1000), new Date(report.end * 1000));
   const coverageRange = date.formatRange(new Date(report.availableFrom * 1000), new Date(report.availableUntil * 1000));
-  archiveCoverage.textContent = (archiveError ? archiveError + ' Showing the previous result. ' : '')
-    + range + ' · ' + number.format(report.matches) + ' matches. Archive coverage ' + coverageRange + '.';
-  const display = value => value == null ? '—' : percent.format(value);
-  const past = (label, value) => [label, display(value.rate), number.format(value.eligible)];
-  const afterGames = value => display(value.rate) + ' (' + number.format(value.eligible) + ')';
+  renderSummary([
+    ['Ranked matches', number.format(report.matches)],
+    ['Patch filter', filteredPatch || 'All patches', 'range-value'],
+  ], new Date(report.start * 1000), new Date(report.end * 1000));
+  sampleUpdated.textContent = report.publishedAt ? `Archive updated ${date.format(new Date(report.publishedAt))}` : '';
+  if (archiveSubmit.disabled) {
+    archiveCoverage.textContent = 'Applying filters…';
+  } else {
+    archiveCoverage.textContent = (archiveError ? archiveError + ' Showing the previous result. ' : '')
+      + 'Archive coverage ' + coverageRange + '.';
+  }
+  const past = (label, value) => [label, rateCell(value.rate), number.format(value.events), number.format(value.eligible)];
+  const afterGames = value => rateCell(value.rate, value.eligible);
   output.replaceChildren(
-    analysisCard('Win rate after two losses', ['Prior results', 'Win rate', 'Observations'], [
+    analysisCard('Win rate after two losses', ['Prior results', 'Win rate', 'Wins', 'Eligible'], [
       past('After two losses', report.afterTwoLosses), past('Other histories', report.otherHistories),
     ], 'The selected dates apply to the measured match. Earlier matches in the archive establish the streak.'),
-    analysisCard('Win rate by streak length', ['Previous games', 'After losses (n)', 'After wins (n)'],
+    analysisCard('Win rate by streak length', ['Streak length', 'After losses', 'After wins'],
       report.byLossStreak.map((losses, index) => [
         index === 3 ? '3+' : String(index), afterGames(losses), afterGames(report.byWinStreak[index]),
       ]), 'Each streak uses earlier observed matches from the same queue.'),
-    analysisCard('Win rate by match number in a session', ['Session match', 'Win rate', 'Observations'],
+    analysisCard('Win rate by match number in a session', ['Session match', 'Win rate', 'Wins', 'Eligible'],
       (report.sessionPositions ?? []).map((group, index) => past(index === 3 ? '4+' : String(index + 1), group)),
       report.sessionPositions?.length
         ? 'A session starts after a gap of at least 90 minutes between ranked starts. The archive can use earlier matches to determine position.'
-        : 'Session results will appear after the archive refreshes.'),
-    analysisCard('Return after the match ends', ['Follow-up', 'After a win (n)', 'After a loss (n)'],
+        : 'There are no session positions for the selected range.'),
+    analysisCard('Return after the match ends', ['Follow-up', 'After a win', 'After a loss'],
       report.returnTiming.map(group => [
         group.minutes < 60 ? group.minutes + ' min' : group.minutes / 60 + ' hr',
         afterGames(group.afterWin), afterGames(group.afterLoss),

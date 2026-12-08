@@ -9,67 +9,133 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 /** Recent ranked analytics and display metadata from Deadlock API. */
 public enum DeadlockStats {
-    HEROES("hero-stats", "heroes"),
-    ITEMS("item-stats", "items/by-type/upgrade");
+    HEROES,
+    ITEMS;
 
     public static final String UNAVAILABLE = "Deadlock stats are temporarily unavailable.";
-    private static final String API = "https://api.deadlock-api.com/v1/";
+    private static final String API = "https://api.deadlock-api.com/";
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private static final JsonMapper JSON = new JsonMapper();
+    private static final Map<String, Integer> WINDOWS = Map.of("24h", 1, "7d", 7, "14d", 14, "30d", 30);
+    private static final LinkedHashMap<String, CachedData> CACHE = new LinkedHashMap<>(32, 0.75f, true);
 
-    private final String analytics;
-    private final String assets;
-    private Instant cachedThrough;
-    private String cachedBody;
+    public record Filters(String window, Integer minRank, Integer maxRank, Integer hero) {
+        public static Filters parse(String window, String minimum, String maximum, String hero) {
+            String selected = window == null ? "7d" : window;
+            if (!WINDOWS.containsKey(selected) && !"patch".equals(selected)) {
+                throw new IllegalArgumentException("Choose 24h, 7d, 14d, 30d, or patch.");
+            }
+            Integer low = selection(minimum, 11, "Minimum rank");
+            Integer high = selection(maximum, 11, "Maximum rank");
+            if (low != null && high != null && low > high) {
+                throw new IllegalArgumentException("Minimum rank must be at or below maximum rank.");
+            }
+            return new Filters(selected, low, high, selection(hero, 255, "Hero"));
+        }
 
-    DeadlockStats(String analytics, String assets) {
-        this.analytics = analytics;
-        this.assets = assets;
+        private static Integer selection(String value, int max, String field) {
+            if (value == null || value.isEmpty()) {
+                return null;
+            }
+            if (!value.matches("[1-9][0-9]{0,2}") || Integer.parseInt(value) > max) {
+                throw new IllegalArgumentException(field + " must be between 1 and " + max + ".");
+            }
+            return Integer.parseInt(value);
+        }
+
+        String query(Instant from, Instant through) {
+            return "?game_mode=normal&match_mode=ranked&min_unix_timestamp=" + from.getEpochSecond()
+                    + "&max_unix_timestamp=" + (through.getEpochSecond() - 1)
+                    + (minRank == null ? "" : "&min_average_badge=" + (minRank * 10 + 1))
+                    + (maxRank == null ? "" : "&max_average_badge=" + (maxRank * 10 + 6));
+        }
     }
 
-    public synchronized String load() throws IOException {
-        Instant through = Instant.now().truncatedTo(ChronoUnit.HOURS);
-        if (through.equals(cachedThrough)) {
-            return cachedBody;
+    public String load(Filters filters) throws IOException {
+        if (this == HEROES && filters.hero() != null) {
+            throw new IllegalArgumentException("Hero selection is available for item stats.");
         }
-        Instant from = through.minus(7, ChronoUnit.DAYS);
-        String query = "?game_mode=normal&match_mode=ranked&min_unix_timestamp=" + from.getEpochSecond()
-                + "&max_unix_timestamp=" + (through.getEpochSecond() - 1)
-                + (this == ITEMS ? "&min_matches=20" : "");
+        Instant now = Instant.now();
+        Instant through = now.truncatedTo(ChronoUnit.HOURS);
         try {
-            var stats = get("analytics/" + analytics + query);
-            var catalog = new HashMap<Long, JsonNode>();
-            for (JsonNode asset : get("assets/" + assets)) {
-                catalog.put(count(asset, "id"), asset);
+            var heroCatalog = get("v1/assets/heroes", through);
+            var itemCatalog = this == ITEMS ? get("v1/assets/items/by-type/upgrade", through) : null;
+            var patch = "patch".equals(filters.window())
+                    ? DeadlockPatches.latest(get(DeadlockPatches.PATH, through).get(), now) : null;
+            Instant from = patch == null ? through.minus(WINDOWS.get(filters.window()), ChronoUnit.DAYS)
+                    : patch.publishedAt();
+            String patchTitle = patch == null ? null : patch.title();
+            if (!from.isBefore(through)) {
+                var options = this == ITEMS ? heroOptions(catalog(heroCatalog.get())) : List.<HeroOption>of();
+                return JSON.writeValueAsString(new Report(through.toString(), through.toString(), patchTitle,
+                        0, options, List.of()));
             }
-            var rows = this == HEROES ? heroes(stats, catalog) : items(stats, catalog);
-            cachedBody = JSON.writeValueAsString(Map.of("from", from.toString(), "through", through.toString(),
-                    "rows", rows));
-            cachedThrough = through;
-            return cachedBody;
+            String query = filters.query(from, through);
+            var heroStats = get("v1/analytics/hero-stats" + query, through);
+            var itemStats = this == ITEMS ? get("v1/analytics/item-stats" + query + "&min_matches=20"
+                    + (filters.hero() == null ? "" : "&hero_id=" + filters.hero()), through) : null;
+            var heroRows = heroStats.get();
+            long appearances = appearances(heroRows, filters.hero());
+            var heroes = catalog(heroCatalog.get());
+            var options = this == ITEMS ? heroOptions(heroes) : List.<HeroOption>of();
+            var rows = this == HEROES ? heroes(heroRows, heroes)
+                    : items(itemStats.get(), catalog(itemCatalog.get()), appearances);
+            return JSON.writeValueAsString(new Report(from.toString(), through.toString(), patchTitle,
+                    appearances, options, rows));
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IOException(UNAVAILABLE, exception);
-        } catch (IllegalArgumentException exception) {
+        } catch (ExecutionException | IllegalArgumentException | DateTimeException exception) {
             throw new IOException(UNAVAILABLE, exception);
         }
     }
 
-    static List<Hero> heroes(ArrayNode stats, Map<Long, JsonNode> catalog) {
-        long picks = 0;
-        for (JsonNode row : stats) {
-            picks += count(row, "matches");
+    private static Map<Long, JsonNode> catalog(ArrayNode assets) {
+        var catalog = new HashMap<Long, JsonNode>();
+        for (JsonNode asset : assets) {
+            catalog.put(count(asset, "id"), asset);
         }
+        return catalog;
+    }
+
+    private static List<HeroOption> heroOptions(Map<Long, JsonNode> assets) {
+        return assets.entrySet().stream()
+                .filter(entry -> entry.getValue().path("player_selectable").asBoolean()
+                        && !entry.getValue().path("disabled").asBoolean())
+                .map(entry -> new HeroOption(entry.getKey(), name(entry.getValue(), "Hero " + entry.getKey())))
+                .sorted(Comparator.comparing(HeroOption::name))
+                .toList();
+    }
+
+    static long appearances(ArrayNode stats, Integer hero) {
+        long matches = 0;
+        for (JsonNode row : stats) {
+            if (hero == null || hero == count(row, "hero_id")) {
+                matches += count(row, "matches");
+            }
+        }
+        return matches;
+    }
+
+    static List<Hero> heroes(ArrayNode stats, Map<Long, JsonNode> catalog) {
+        long picks = appearances(stats, null);
         var rows = new ArrayList<Hero>();
         for (JsonNode row : stats) {
             long id = count(row, "hero_id");
@@ -79,15 +145,20 @@ public enum DeadlockStats {
             if (matches == 0) {
                 continue;
             }
-            rows.add(new Hero(name(catalog.get(id), "Hero " + id), matches, ratio(wins, wins + losses),
+            Double hit = average(row, "total_shots_hit", matches);
+            Double missed = average(row, "total_shots_missed", matches);
+            rows.add(new Hero(name(catalog.get(id), "Hero " + id), matches, wins, losses, ratio(wins, wins + losses),
                     ratio(matches, picks), ratio(count(row, "total_kills"), matches),
                     ratio(count(row, "total_deaths"), matches), ratio(count(row, "total_assists"), matches),
-                    ratio(count(row, "total_player_damage"), matches), ratio(count(row, "total_net_worth"), matches)));
+                    ratio(count(row, "total_player_damage"), matches), ratio(count(row, "total_net_worth"), matches),
+                    average(row, "total_player_damage_taken", matches), average(row, "total_boss_damage", matches),
+                    average(row, "total_last_hits", matches), average(row, "total_denies", matches),
+                    hit != null && missed != null && hit + missed > 0 ? hit / (hit + missed) : null));
         }
         return rows;
     }
 
-    static List<Item> items(ArrayNode stats, Map<Long, JsonNode> catalog) {
+    static List<Item> items(ArrayNode stats, Map<Long, JsonNode> catalog, long appearances) {
         var rows = new ArrayList<Item>();
         for (JsonNode row : stats) {
             long id = count(row, "item_id");
@@ -101,20 +172,32 @@ public enum DeadlockStats {
             JsonNode buyTime = row.path("avg_buy_time_s");
             rows.add(new Item(name(asset, "Item " + id), asset == null ? "" : asset.path("item_slot_type").asText(""),
                     asset != null && asset.path("cost").isIntegralNumber() ? asset.path("cost").longValue() : null,
-                    matches, ratio(wins, wins + losses),
+                    asset != null && asset.path("item_tier").isIntegralNumber() ? asset.path("item_tier").intValue() : null,
+                    matches, ratio(wins, wins + losses), matches <= appearances ? ratio(matches, appearances) : null,
                     buyTime.isNumber() && buyTime.doubleValue() >= 0 ? buyTime.doubleValue() : null,
                     row.path("sold").isIntegralNumber() ? ratio(count(row, "sold"), matches) : null));
         }
         return rows;
     }
 
-    private static ArrayNode get(String path) throws IOException, InterruptedException {
-        var request = HttpRequest.newBuilder(URI.create(API + path)).timeout(Duration.ofSeconds(5)).GET().build();
-        var response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200) {
-            throw new IOException("Deadlock API returned HTTP " + response.statusCode());
+    private static synchronized CompletableFuture<ArrayNode> get(String path, Instant hour) {
+        CachedData cached = CACHE.get(path);
+        if (cached != null && cached.hour().equals(hour) && !cached.body().isCompletedExceptionally()) {
+            return cached.body();
         }
-        return ProviderJson.array(ProviderJson.parse(response.body()), path);
+        var request = HttpRequest.newBuilder(URI.create(API + path)).timeout(Duration.ofSeconds(5)).GET().build();
+        var body = HTTP.sendAsync(request, HttpResponse.BodyHandlers.ofString()).orTimeout(6, TimeUnit.SECONDS)
+                .thenApply(response -> {
+                    if (response.statusCode() != 200) {
+                        throw new CompletionException(new IOException("Deadlock API returned HTTP " + response.statusCode()));
+                    }
+                    return ProviderJson.array(ProviderJson.parse(response.body()), path);
+                });
+        CACHE.put(path, new CachedData(hour, body));
+        if (CACHE.size() > 128) {
+            CACHE.pollFirstEntry();
+        }
+        return body;
     }
 
     private static long count(JsonNode row, String field) {
@@ -125,13 +208,24 @@ public enum DeadlockStats {
         return asset == null ? fallback : asset.path("name").asText(fallback);
     }
 
+    private static Double average(JsonNode row, String field, long matches) {
+        return row.path(field).isIntegralNumber() ? ratio(count(row, field), matches) : null;
+    }
+
     private static Double ratio(long numerator, long denominator) {
         return denominator == 0 ? null : (double) numerator / denominator;
     }
 
-    record Hero(String name, long matches, Double winRate, Double pickShare, Double kills, Double deaths,
-                Double assists, Double damage, Double netWorth) {}
+    private record CachedData(Instant hour, CompletableFuture<ArrayNode> body) {}
 
-    record Item(String name, String category, Long cost, long matches, Double winRate, Double buyTime,
-                Double sellRate) {}
+    record Report(String from, String through, String patch, long appearances, List<HeroOption> heroes, List<?> rows) {}
+
+    record HeroOption(long id, String name) {}
+
+    record Hero(String name, long matches, long wins, long losses, Double winRate, Double pickShare,
+                Double kills, Double deaths, Double assists, Double damage, Double netWorth, Double damageTaken,
+                Double bossDamage, Double lastHits, Double denies, Double accuracy) {}
+
+    record Item(String name, String category, Long cost, Integer tier, long matches, Double winRate,
+                Double purchaseRate, Double buyTime, Double sellRate) {}
 }

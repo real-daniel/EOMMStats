@@ -11,9 +11,11 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -65,7 +67,23 @@ public final class PlayerLookupApp {
         }
         byte[] body;
         try {
-            body = stats.load().getBytes(StandardCharsets.UTF_8);
+            var query = new HashMap<String, String>();
+            String raw = exchange.getRequestURI().getRawQuery();
+            if (raw != null) {
+                for (String pair : raw.split("&")) {
+                    String[] parts = pair.split("=", 2);
+                    if (parts.length == 2) {
+                        query.put(URLDecoder.decode(parts[0], StandardCharsets.UTF_8),
+                                URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
+                    }
+                }
+            }
+            var filters = DeadlockStats.Filters.parse(query.get("window"), query.get("minRank"),
+                    query.get("maxRank"), query.get("hero"));
+            body = stats.load(filters).getBytes(StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException exception) {
+            error(exchange, 400, exception.getMessage());
+            return;
         } catch (IOException exception) {
             error(exchange, 502, DeadlockStats.UNAVAILABLE);
             return;

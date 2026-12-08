@@ -142,6 +142,7 @@ tbody tr:hover { background: var(--raised); }
 .stats-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; padding: 0.8rem; }
 .stats-controls label { display: grid; gap: 0.25rem; font-size: 0.875rem; }
 .stats-controls input { width: min(16rem, 100%); }
+.stats-sample { border-bottom: 1px solid var(--border); }
 .stats-status { align-self: center; margin-left: auto; }
 .stats-results > .table-wrap { border-top: 1px solid var(--border); }
 .stats-sort { min-height: 1.75rem; padding: 0; background: transparent; color: inherit; text-align: inherit; white-space: nowrap; }

@@ -23,15 +23,34 @@
   </header>
 
   <main class="shell">
+    <template id="stats-sample-fields">
+      <label>Time window <select name="window">
+        <option value="24h">Last 24 hours</option>
+        <option value="7d" selected>Last 7 days</option>
+        <option value="14d">Last 14 days</option>
+        <option value="30d">Last 30 days</option>
+        <option value="patch">Since latest patch</option>
+      </select></label>
+      <label>Minimum lobby rank <select name="minRank"><option value="">Any rank</option></select></label>
+      <label>Maximum lobby rank <select name="maxRank"><option value="">Any rank</option></select></label>
+    </template>
+
     <section id="hero-stats-view" aria-labelledby="hero-stats-title" hidden>
       <div class="page-heading">
         <h1 id="hero-stats-title">Hero Stats</h1>
-        <p class="muted">Deadlock ranked matches over the last 7 days</p>
         <p class="muted small stats-window" hidden></p>
       </div>
       <div class="surface stats-panel">
+        <form class="stats-controls stats-sample" aria-label="Hero stats filters">
+          <button type="submit">Apply filters</button>
+        </form>
         <div class="stats-controls">
           <label>Search heroes <input class="stats-search" type="search" autocomplete="off"></label>
+          <label>Stats <select class="stats-metrics">
+            <option value="overview">Overview</option>
+            <option value="combat">Combat</option>
+            <option value="economy">Economy and objectives</option>
+          </select></label>
           <span class="stats-status muted small" role="status"></span>
           <button class="stats-retry" type="button" hidden>Retry</button>
         </div>
@@ -39,17 +58,20 @@
       </div>
       <details class="method stats-method">
         <summary>How hero stats are calculated</summary>
-        <p>Pick share is the hero’s share of all observed player slots. Win rate uses scored appearances. Kills, deaths, assists, damage to players, and final net worth are averaged per appearance. Source <a href="https://api.deadlock-api.com/docs">Deadlock API</a>.</p>
+        <p>Lobby rank filters use the average badge of both teams. Pick share is the hero’s share of all observed player slots in the selected sample. Win rate uses scored appearances. Combat, economy, and objective totals are averaged per appearance. Accuracy is the share of recorded shots that hit. Source <a href="https://api.deadlock-api.com/docs">Deadlock API</a>.</p>
       </details>
     </section>
 
     <section id="item-stats-view" aria-labelledby="item-stats-title" hidden>
       <div class="page-heading">
         <h1 id="item-stats-title">Item Stats</h1>
-        <p class="muted">Deadlock ranked matches over the last 7 days</p>
         <p class="muted small stats-window" hidden></p>
       </div>
       <div class="surface stats-panel">
+        <form class="stats-controls stats-sample" aria-label="Item stats filters">
+          <label>Hero <select name="hero"><option value="">All heroes</option></select></label>
+          <button type="submit">Apply filters</button>
+        </form>
         <div class="stats-controls">
           <label>Search items <input class="stats-search" type="search" autocomplete="off"></label>
           <label>Category <select class="stats-category">
@@ -58,6 +80,13 @@
             <option value="vitality">Vitality</option>
             <option value="spirit">Spirit</option>
           </select></label>
+          <label>Tier <select class="stats-tier">
+            <option value="">All tiers</option>
+            <option value="1">Tier 1</option>
+            <option value="2">Tier 2</option>
+            <option value="3">Tier 3</option>
+            <option value="4">Tier 4</option>
+          </select></label>
           <span class="stats-status muted small" role="status"></span>
           <button class="stats-retry" type="button" hidden>Retry</button>
         </div>
@@ -65,7 +94,7 @@
       </div>
       <details class="method stats-method">
         <summary>How item stats are calculated</summary>
-        <p>Buyer matches count player appearances with the item. Items need at least 20 buyer matches to appear. Win rate uses scored buyer matches. Buy time is measured from match start. Sell rate is the share of buyer matches in which the item was sold. Purchase timing, hero choice, and match state can all affect the observed win rates. Costs reflect the current item catalog. Source <a href="https://api.deadlock-api.com/docs">Deadlock API</a>.</p>
+        <p>Lobby rank filters use the average badge of both teams. Purchase rate is the share of player appearances in the selected sample that included the item. With a hero selected, the denominator is that hero’s appearances. Items need at least 20 buyer matches to appear. Win rate uses scored buyer matches. Buy time is measured from match start. Sell rate is the share of buyer matches in which the item was sold. Purchase timing, hero choice, and match state can affect observed win rates. Tier and cost reflect the current catalog. Source <a href="https://api.deadlock-api.com/docs">Deadlock API</a>.</p>
       </details>
     </section>
 

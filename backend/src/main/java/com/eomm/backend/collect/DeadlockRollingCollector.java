@@ -3,6 +3,7 @@ package com.eomm.backend.collect;
 import com.eomm.backend.model.Match;
 import com.eomm.backend.model.MatchHistory;
 import com.eomm.backend.model.PlayerReference;
+import com.eomm.backend.provider.DeadlockPatches;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -28,7 +29,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.zip.GZIPInputStream;
@@ -38,7 +38,7 @@ import java.util.zip.GZIPOutputStream;
 public final class DeadlockRollingCollector {
     static final String ROOT = "cohorts/deadlock/ranked/rolling/";
     static final String SNAPSHOT = ROOT + "snapshots/latest.json";
-    private static final String PATCH_FEED = "https://api.deadlock-api.com/v2/patches";
+    private static final String PATCH_FEED = "https://api.deadlock-api.com/" + DeadlockPatches.PATH;
     private static final long HOUR = 3600;
     private static final JsonMapper JSON = new JsonMapper();
 
@@ -172,7 +172,7 @@ public final class DeadlockRollingCollector {
             var history = merge(new Range(earliest, end), hours, now);
             var patches = new TreeMap<Long, String>();
             for (JsonNode entry : patchFeed) {
-                if (isPatch(entry)) {
+                if (DeadlockPatches.isPatch(entry)) {
                     Instant published = Instant.parse(entry.path("pub_date").asText());
                     if (published.isBefore(end)) {
                         patches.put(published.getEpochSecond(), label(entry));
@@ -244,28 +244,8 @@ public final class DeadlockRollingCollector {
     }
 
     static Patch latestPatch(JsonNode feed, Instant now) throws IOException {
-        Patch latest = null;
-        for (JsonNode entry : feed) {
-            String title = entry.path("title").asText().strip();
-            if (!isPatch(entry)) {
-                continue;
-            }
-            Instant published = Instant.parse(entry.path("pub_date").asText());
-            if (!published.isAfter(now) && (latest == null || published.isAfter(Instant.parse(latest.publishedAt())))) {
-                latest = new Patch(title, published.toString());
-            }
-        }
-        if (latest == null) {
-            throw new IOException("No update was available from the Deadlock patch feed");
-        }
-        return latest;
-    }
-
-    private static boolean isPatch(JsonNode entry) {
-        String title = entry.path("title").asText().strip().toLowerCase(Locale.ROOT);
-        return "forum".equals(entry.path("source").asText())
-                || title.matches(".*\\b(update|patch|hotfix)\\b.*")
-                || title.matches("^\\d{1,2}[-/]\\d{1,2}[-/]\\d{2,4}.*");
+        var latest = DeadlockPatches.latest(feed, now);
+        return new Patch(latest.title(), latest.publishedAt().toString());
     }
 
     private static String label(JsonNode entry) {

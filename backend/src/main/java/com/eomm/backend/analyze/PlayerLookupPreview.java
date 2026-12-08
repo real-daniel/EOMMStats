@@ -1,6 +1,7 @@
 package com.eomm.backend.analyze;
 
 import com.eomm.backend.provider.DeadlockStats;
+import com.fasterxml.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -38,7 +39,7 @@ final class PlayerLookupPreview {
         }
     }
 
-    AnalysisApiHandler.Response serve(String path) throws IOException {
+    AnalysisApiHandler.Response serve(String path, JsonNode query) throws IOException {
         String filename = path.substring("/preview/".length());
         if ("benchmark.json".equals(filename)) {
             return PublishedBenchmark.load();
@@ -50,7 +51,10 @@ final class PlayerLookupPreview {
             DeadlockStats stats = "hero-stats.json".equals(filename) ? DeadlockStats.HEROES : DeadlockStats.ITEMS;
             var headers = Map.of("content-type", "application/json; charset=utf-8", "cache-control", "no-store");
             try {
-                return new AnalysisApiHandler.Response(200, headers, stats.load());
+                var filters = DeadlockStats.Filters.parse(query.path("window").asText(null),
+                        query.path("minRank").asText(null), query.path("maxRank").asText(null),
+                        query.path("hero").asText(null));
+                return new AnalysisApiHandler.Response(200, headers, stats.load(filters));
             } catch (IOException exception) {
                 return new AnalysisApiHandler.Response(502, headers,
                         "{\"error\":\"" + DeadlockStats.UNAVAILABLE + "\"}");

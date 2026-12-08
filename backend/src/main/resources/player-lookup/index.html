@@ -28,6 +28,15 @@
             <h1 id="analysis-title">Ranked matchmaking</h1>
             <p id="sample-updated" class="muted small" role="status"></p>
           </div>
+        </div>
+        <div class="report-toolbar">
+          <nav class="report-nav" aria-label="Analysis reports">
+            <a href="#analysis" data-report="overview">Overview</a>
+            <a href="#analysis/streaks" data-report="streaks">Streaks</a>
+            <a href="#analysis/sessions" data-report="sessions">Sessions</a>
+            <a href="#analysis/lobbies" data-report="lobbies">Lobbies</a>
+            <a href="#analysis/matches" data-report="matches">Match trends</a>
+          </nav>
           <div class="sample-controls">
             <label for="sample-preset">Sample window</label>
             <select id="sample-preset">
@@ -42,6 +51,10 @@
         <p id="benchmark-sample" class="sample-state muted" role="status" hidden></p>
         <dl id="sample-summary" class="sample-summary surface" hidden></dl>
       </section>
+
+      <p id="report-scope" class="surface report-scope small" hidden>
+        This report uses a preset sample. <button id="restore-preset" type="button">Use last preset</button>
+      </p>
 
       <section id="archive-analysis" aria-labelledby="archive-title" hidden>
         <div class="surface archive-controls">
@@ -73,17 +86,17 @@
       </section>
 
       <section id="analysis-streaks" class="report-section" aria-labelledby="streaks-title" hidden>
-        <div class="section-heading"><h2 id="streaks-title">Streaks and sessions</h2></div>
+        <div class="section-heading"><h2 id="streaks-title"></h2></div>
         <div class="report-grid">
-          <section id="streak-lengths" class="surface report-panel" aria-labelledby="streak-lengths-title" hidden>
+          <section id="streak-lengths" class="surface report-panel" data-topic="streaks" aria-labelledby="streak-lengths-title" hidden>
             <h3 id="streak-lengths-title">Win rate by prior loss streak</h3>
             <div id="streak-length-rates"></div>
           </section>
-          <section id="win-streaks" class="surface report-panel" aria-labelledby="win-streaks-title" hidden>
+          <section id="win-streaks" class="surface report-panel" data-topic="streaks" aria-labelledby="win-streaks-title" hidden>
             <h3 id="win-streaks-title">Win rate by prior win streak</h3>
             <div id="win-streak-rates"></div>
           </section>
-          <section id="session-position" class="surface report-panel" aria-labelledby="session-position-title" hidden>
+          <section id="session-position" class="surface report-panel" data-topic="sessions" aria-labelledby="session-position-title" hidden>
             <h3 id="session-position-title">Win rate by match number in a session</h3>
             <div id="session-position-rates"></div>
             <details class="method">
@@ -91,7 +104,7 @@
               <p>A gap of at least 90 minutes between observed ranked starts begins a new session. Sessions that may have started before the sample are excluded.</p>
             </details>
           </section>
-          <section id="next-match" class="surface report-panel" aria-labelledby="next-match-title" hidden>
+          <section id="next-match" class="surface report-panel" data-topic="sessions" aria-labelledby="next-match-title" hidden>
             <h3 id="next-match-title">Another ranked start within 60 min</h3>
             <div id="next-match-rates"></div>
             <details class="method">
@@ -104,10 +117,20 @@
 
       <section id="matchmaking" class="report-section" aria-labelledby="matchmaking-title" hidden>
         <div class="section-heading">
-          <h2 id="matchmaking-title">Lobby and match patterns</h2>
+          <h2 id="matchmaking-title">Enriched sample</h2>
           <p id="matchmaking-coverage" class="muted small"></p>
         </div>
         <div id="matchmaking-cards" class="report-grid"></div>
+      </section>
+
+      <section id="report-index" class="report-section" aria-labelledby="report-index-title" hidden>
+        <div class="section-heading"><h2 id="report-index-title">Explore ranked reports</h2></div>
+        <div class="surface report-index">
+          <a href="#analysis/streaks"><strong>Streaks</strong><span>Win rates by streak length and outcomes against a shuffled baseline</span><span class="index-metric" data-metric="streaks"></span><span aria-hidden="true">→</span></a>
+          <a href="#analysis/sessions"><strong>Sessions</strong><span>Match position, first match back, and when players return</span><span class="index-metric" data-metric="sessions"></span><span aria-hidden="true">→</span></a>
+          <a href="#analysis/lobbies"><strong>Lobbies</strong><span>Rank spread, teammate history, and repeat opponents</span><span class="index-metric" data-metric="lobbies"></span><span aria-hidden="true">→</span></a>
+          <a href="#analysis/matches"><strong>Match trends</strong><span>Stomps, comebacks, early exits, and patch comparisons</span><span class="index-metric" data-metric="matches"></span><span aria-hidden="true">→</span></a>
+        </div>
       </section>
     </div>
 
@@ -131,6 +154,20 @@
         <div class="section-heading">
           <h2 id="results-title">Recent matches</h2>
           <p id="sample-details" class="muted small"></p>
+        </div>
+        <div class="surface history-controls">
+          <div class="history-filters">
+            <label for="history-queue">Queue <select id="history-queue"></select></label>
+            <label for="history-outcome">Result
+              <select id="history-outcome">
+                <option value="">All results</option>
+                <option value="WIN">Wins</option>
+                <option value="LOSS">Losses</option>
+                <option value="OTHER">Unscored</option>
+              </select>
+            </label>
+          </div>
+          <p id="history-count" class="muted small" role="status"></p>
         </div>
         <div class="surface history-panel table-wrap" tabindex="0" role="region" aria-label="Recent matches">
           <table>

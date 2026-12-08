@@ -9,6 +9,9 @@ const results = document.querySelector('#results');
 const queueResults = document.querySelector('#queue-results');
 const matchRows = document.querySelector('#match-rows');
 const sampleDetails = document.querySelector('#sample-details');
+const historyQueue = document.querySelector('#history-queue');
+const historyOutcome = document.querySelector('#history-outcome');
+const historyCount = document.querySelector('#history-count');
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const sampleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
@@ -34,6 +37,12 @@ let filteredArchive;
 let filteredPatch;
 let archiveError = '';
 let activeView;
+let activeTopic = 'overview';
+let lastPreset = preset.value;
+let lookupMatches = [];
+const reportLinks = [...document.querySelectorAll('[data-report]')];
+const indexMetrics = Object.fromEntries([...document.querySelectorAll('[data-metric]')]
+  .map(node => [node.dataset.metric, node]));
 
 const queueNames = new Map([
   ['1:1', 'Standard'], ['1:4', 'Ranked'], ['4:1', 'Street Brawl'],
@@ -60,6 +69,14 @@ function message(node, text) {
 
 function displayRate(value) {
   return value == null ? '—' : percent.format(value);
+}
+
+function setIndexMetric(key, value, label, eligible) {
+  const metric = indexMetrics[key];
+  message(metric, value == null ? '' : displayRate(value) + ' ' + label);
+  if (value != null && eligible != null) {
+    metric.append(element('span', number.format(eligible) + ' eligible', 'cell-detail'));
+  }
 }
 
 function rateBar(value) {
@@ -120,20 +137,19 @@ function showLookup({ history, streakOutcomes, matchLimit }) {
   const cards = streakOutcomes.queues.map((queue) => {
     for (const id of queue.afterTwoLosses.matchIds) groups.set(id, 'After two losses');
     for (const id of queue.otherHistories.matchIds) groups.set(id, 'Other histories');
-    return analysisCard(queueName(queue.queueId), ['Prior results', 'Win rate', 'Wins', 'Eligible'], [
+    const card = analysisCard(queueName(queue.queueId), ['Prior results', 'Win rate', 'Wins', 'Eligible'], [
       ['After two losses', queue.afterTwoLosses], ['Other histories', queue.otherHistories],
     ].map(([label, group]) => [label, displayRate(group.winRate), number.format(group.wins), number.format(group.matches)]));
+    card.dataset.queue = queue.queueId;
+    return card;
   });
 
-  const rows = history.matches.toReversed().map((match) => {
-    const row = element('tr');
-    row.append(element('td', match.id), element('td', date.format(match.startedAtEpochSeconds * 1000)),
-      element('td', queueName(match.queueId)), element('td', outcomeNames[match.outcome], `outcome-${match.outcome.toLowerCase()}`),
-      element('td', groups.get(match.id) ?? '—', 'muted'));
-    return row;
-  });
+  lookupMatches = history.matches.toReversed().map(match => ({ ...match, comparison: groups.get(match.id) }));
+  const queues = new Set(lookupMatches.map(match => match.queueId));
+  historyQueue.replaceChildren(new Option('All queues', ''), ...[...queues].map(queue => new Option(queueName(queue), queue)));
+  historyOutcome.value = '';
   queueResults.replaceChildren(...cards);
-  matchRows.replaceChildren(...rows);
+  renderHistory();
   const firstPlayed = new Date(history.matches[0].startedAtEpochSeconds * 1000);
   const lastPlayed = new Date(history.matches.at(-1).startedAtEpochSeconds * 1000);
   const sampleRange = sampleDate.formatRange(firstPlayed, lastPlayed);
@@ -141,6 +157,32 @@ function showLookup({ history, streakOutcomes, matchLimit }) {
   results.hidden = false;
   message(status, `Loaded ${history.matches.length} recent matches.`);
 }
+
+function renderHistory() {
+  const queue = historyQueue.value;
+  const outcome = historyOutcome.value;
+  const matches = lookupMatches.filter(match => (!queue || match.queueId === queue) && (!outcome || match.outcome === outcome));
+  const rows = matches.map(match => {
+    const row = element('tr');
+    row.append(element('td', match.id), element('td', date.format(match.startedAtEpochSeconds * 1000)),
+      element('td', queueName(match.queueId)), element('td', outcomeNames[match.outcome], `outcome-${match.outcome.toLowerCase()}`),
+      element('td', match.comparison ?? '—', 'muted'));
+    return row;
+  });
+  if (!rows.length) {
+    const row = element('tr');
+    const empty = element('td', 'No recent matches match these filters.', 'muted');
+    empty.colSpan = 5;
+    row.append(empty);
+    rows.push(row);
+  }
+  matchRows.replaceChildren(...rows);
+  historyCount.textContent = `${matches.length} of ${lookupMatches.length} matches`;
+  for (const card of queueResults.children) card.hidden = Boolean(queue && card.dataset.queue !== queue);
+}
+
+historyQueue.addEventListener('change', renderHistory);
+historyOutcome.addEventListener('change', renderHistory);
 
 function renderBenchmark({ sample, results: benchmark, analyses, matchmaking }) {
   message(sampleState, '');
@@ -169,13 +211,14 @@ function renderBenchmark({ sample, results: benchmark, analyses, matchmaking }) 
     }
   }
   document.querySelector('#benchmark').hidden = false;
+  const afterThree = benchmark.streakLengths?.find(group => group.priorLosses === 3);
+  setIndexMetric('streaks', afterThree?.winRate, 'win rate after 3+ losses', afterThree?.observations);
   if (benchmark.streakLengths?.length) {
     renderRates('#streak-lengths', '#streak-length-rates', benchmark.streakLengths.map(group => [
       group.priorLosses === 3 ? '3+ losses' : group.priorLosses + (group.priorLosses === 1 ? ' loss' : ' losses'), group,
     ]));
   }
   showAdditionalAnalyses(analyses);
-  document.getElementById('analysis-streaks').hidden = !document.querySelector('#analysis-streaks .report-panel:not([hidden])');
   showMatchmaking(matchmaking);
 }
 
@@ -247,8 +290,9 @@ function dataTable(title, columns, rows) {
   return wrap;
 }
 
-function analysisCard(title, columns, rows, detail) {
+function analysisCard(title, columns, rows, detail, topic) {
   const card = element('article', undefined, 'surface report-panel');
+  if (topic) card.dataset.topic = topic;
   card.append(element('h3', title));
   if (rows.length) {
     card.append(dataTable(title, columns, rows));
@@ -265,6 +309,7 @@ function analysisCard(title, columns, rows, detail) {
 
 function showMatchmaking(data) {
   const section = document.querySelector('#matchmaking');
+  for (const key of ['sessions', 'lobbies', 'matches']) message(indexMetrics[key], '');
   if (!data) {
     document.querySelector('#matchmaking-cards').replaceChildren();
     document.querySelector('#matchmaking-coverage').textContent = 'Waiting for the enriched ranked snapshot.';
@@ -279,43 +324,51 @@ function showMatchmaking(data) {
   const queue = (result) => result?.queues.find((item) => item.queueId === '1:4');
   const { coverage, lobbyDifficulty, teammateLuck, streakBaseline, returnTiming,
     matchShape, patchComparison, sessionMatchmaking, lobbyPatterns } = data;
+  const afterLoss = returnTiming.find(group => group.minutes === 30)?.afterLoss;
+  const repeats = queue(lobbyPatterns)?.summary.repeatOpponents;
+  setIndexMetric('sessions', afterLoss?.eligible ? afterLoss.returned / afterLoss.eligible : null,
+    'return within 30 min of a loss', afterLoss?.eligible);
+  setIndexMetric('lobbies', repeats?.eligibleAssignments ? repeats.assignmentsWithRepeat / repeats.eligibleAssignments : null,
+    'with a repeat opponent', repeats?.eligibleAssignments);
+  setIndexMetric('matches', matchShape.overall.stomps.rate, 'stomp rate', matchShape.overall.stomps.eligibleMatches);
   let sample = num(coverage.panelPlayers) + ' sampled players · ' + num(coverage.playerMatches)
     + ' player-matches · ' + num(coverage.completeRosterObservations) + ' with a full roster';
   if (coverage.failedEnrichmentBatches) sample += ' · Some provider requests failed';
   document.querySelector('#matchmaking-coverage').textContent = sample;
   const cards = [];
+  const addReport = (topic, title, columns, rows, detail) => cards.push(analysisCard(title, columns, rows, detail, topic));
 
-  cards.push(analysisCard('Lobby difficulty after two losses', ['Rank metric', 'After losses', 'Other', 'Difference'], [
+  addReport('lobbies', 'Lobby difficulty after two losses', ['Rank metric', 'After losses', 'Other', 'Difference'], [
     ['Mean teammate rank', lobbyDifficulty.teammateMeanRank],
     ['Mean opponent rank', lobbyDifficulty.opponentMeanRank],
     ['Lobby rank spread', lobbyDifficulty.lobbyRankSpread],
   ].map(([label, metric]) => [label, metric.afterTwoLosses == null ? '—' : decimals.format(metric.afterTwoLosses),
     metric.otherHistories == null ? '—' : decimals.format(metric.otherHistories), signed(metric.difference)]),
   num(lobbyDifficulty.comparablePlayers) + ' players had comparable observations at the same displayed rank, patch and UTC hour. '
-    + 'One rank sub-tier counts as one step.'));
+    + 'One rank sub-tier counts as one step.');
 
   const luck = teammateLuck.cohortComparisons[0];
-  cards.push(analysisCard('Teammate luck', ['Prior results', 'Ally − opponent win rate', 'Comparable'], [
+  addReport('lobbies', 'Teammate luck', ['Prior results', 'Ally − opponent win rate', 'Comparable'], [
     ['All sampled lobbies', pp(teammateLuck.meanWinRateGap), num(teammateLuck.comparableMatches)],
     ['After two losses', pp(luck?.afterTwoLosses.meanWinRateGap), num(luck?.afterTwoLosses.comparableMatches)],
     ['Other histories', pp(luck?.otherHistories.meanWinRateGap), num(luck?.otherHistories.comparableMatches)],
-  ], num(teammateLuck.matches) + ' distinct lobbies sampled. Rates use up to 10 earlier completed ranked matches per roster member, with smoothing toward 50%.'));
+  ], num(teammateLuck.matches) + ' distinct lobbies sampled. Rates use up to 10 earlier completed ranked matches per roster member, with smoothing toward 50%.');
 
   const baseline = queue(streakBaseline);
-  cards.push(analysisCard('Streaks vs. shuffled outcomes', ['Run type', 'Observed', 'Expected', '95% range'],
+  addReport('streaks', 'Streaks vs. shuffled outcomes', ['Run type', 'Observed', 'Expected', '95% range'],
     baseline ? [
       ['Win runs', baseline.winRuns], ['Loss runs', baseline.lossRuns], ['Alternating runs', baseline.alternatingRuns],
     ].map(([label, run]) => [label, num(run.observed), num(run.expected),
       run.nullLower95 == null ? '—' : num(run.nullLower95) + '–' + num(run.nullUpper95)]) : [],
     baseline ? 'Runs of ' + streakBaseline.minimumRunLength + '+ matches across ' + num(baseline.eligiblePlayers)
-      + ' eligible players. The shuffle preserves each player’s win total.' : 'The shuffle preserves each player’s win total.'));
+      + ' eligible players. The shuffle preserves each player’s win total.' : 'The shuffle preserves each player’s win total.');
 
-  cards.push(analysisCard('Return after the match ends', ['Follow-up', 'After a win', 'After a loss'],
+  addReport('sessions', 'Return after the match ends', ['Follow-up', 'After a win', 'After a loss'],
     returnTiming.map(({ minutes, afterWin, afterLoss }) => [
       minutes < 60 ? minutes + ' min' : minutes / 60 + ' hr',
       rate(afterWin.returned, afterWin.eligible), rate(afterLoss.returned, afterLoss.eligible),
     ]), 'Counts another observed ranked start. Each rate requires the full follow-up window. '
-      + num(coverage.timedPlayers) + ' sampled players had usable match times.'));
+      + num(coverage.timedPlayers) + ' sampled players had usable match times.');
 
   const shape = matchShape.overall;
   const thresholds = matchShape.thresholds;
@@ -326,17 +379,17 @@ function showMatchmaking(data) {
   ];
   const shapeCoverage = num(shape.observedMatches) + ' of ' + num(coverage.selectedTimelineMatches)
     + ' sampled matches had metadata. ';
-  cards.push(analysisCard('Stomps, comebacks and early exits',
+  addReport('matches', 'Stomps, comebacks and early exits',
     ['Outcome', 'Rate', 'Eligible'], shapeRows.map(([label, value, count]) => [label, pct(value), num(count)]),
     shapeCoverage + 'Stomps require a share gap of ' + pct(thresholds.stompLeadShare)
     + ' at ' + thresholds.stompFromSeconds / 60 + ' and ' + thresholds.stompToSeconds / 60
     + ' min. Comebacks are wins after a deficit of ' + pct(thresholds.comebackLeadShare)
-    + ' at ' + thresholds.comebackAtSeconds / 60 + ' min.'));
+    + ' at ' + thresholds.comebackAtSeconds / 60 + ' min.');
 
   const patch = queue(patchComparison);
   const patchDates = patchComparison && date.formatRange(new Date(patchComparison.beforeStartInclusive * 1000),
     new Date(patchComparison.afterEndExclusive * 1000));
-  cards.push(analysisCard('Before and after the latest patch',
+  addReport('matches', 'Before and after the latest patch',
     ['Metric', 'Before', 'After', 'Change'],
     patch ? [
       ['Lobby rank spread', patch.lobbyRankSpread, num, signed],
@@ -346,7 +399,7 @@ function showMatchmaking(data) {
       label, display(metric.before), display(metric.after), change(metric.change),
     ]) : [], patchDates ? patchDates + ' · Compares equal windows using shared UTC weekday and hour. '
       + num(patch?.beforeMatches) + ' sampled before, ' + num(patch?.afterMatches) + ' after.'
-      : 'Uses up to seven days on each side when a patch and its surrounding matches are available.'));
+      : 'Uses up to seven days on each side when a patch and its surrounding matches are available.');
 
   const session = queue(sessionMatchmaking);
   const reference = session ? [
@@ -354,11 +407,11 @@ function showMatchmaking(data) {
     ['Other matches', session.otherMatches],
     ...session.positions.map(({ position, group }) => ['Session match ' + position + (position === 4 ? '+' : ''), group]),
   ] : [];
-  cards.push(analysisCard('First match back and session position', ['Group', 'Win rate', 'Expected'],
+  addReport('sessions', 'First match back and session position', ['Group', 'Win rate', 'Expected'],
     reference.map(([label, group]) => [label, rate(group.wins, group.scoredMatches),
       rateCell(group.averageExpectedWinProbability, group.forecastObservations)]),
     'Sessions use a 90-minute gap. Expected win rates use rank differences and earlier completed matches. '
-      + 'Short windows may lack the lookback to identify a 24-hour break.'));
+      + 'Short windows may lack the lookback to identify a 24-hour break.');
 
   const lobby = queue(lobbyPatterns);
   const bands = lobby ? [
@@ -367,19 +420,32 @@ function showMatchmaking(data) {
       String(fromHourUtc).padStart(2, '0') + ':00–' + String(untilHourUtc).padStart(2, '0') + ':00 UTC', summary,
     ]),
   ] : [];
-  cards.push(analysisCard('Repeat opponents and party coverage', ['Start time', 'Repeat opponents', 'Rank spread'],
+  addReport('lobbies', 'Repeat opponents and party coverage', ['Start time', 'Repeat opponents', 'Rank spread'],
     bands.map(([label, group]) => [label, rate(group.repeatOpponents.assignmentsWithRepeat,
       group.repeatOpponents.eligibleAssignments), num(group.rankSpread.meanRankSpread)]),
   'Rematches use the prior 24 hours of each sampled history. '
     + num(lobbyPatterns.overall.parties.knownPartyAssignments) + ' of ' + num(lobbyPatterns.overall.assignments)
-    + ' assignments have verified party size.'));
+    + ' assignments have verified party size.');
   document.querySelector('#matchmaking-cards').replaceChildren(...cards);
   section.hidden = false;
 }
 
 function selectView() {
-  const view = window.location.hash === '#lookup' ? 'lookup' : 'analysis';
-  if (view === activeView) return;
+  const [viewHash, topic] = window.location.hash.split('/');
+  const view = viewHash === '#lookup' ? 'lookup' : 'analysis';
+  const previousTopic = activeTopic;
+  activeTopic = reportLinks.some(link => link.dataset.report === topic) ? topic : 'overview';
+  if (view === activeView) {
+    if (view === 'analysis') {
+      const fromIndex = document.activeElement?.closest('#report-index');
+      applyTopic();
+      if (activeTopic !== previousTopic) {
+        if (fromIndex) reportLinks.find(link => link.dataset.report === activeTopic).focus({ preventScroll: true });
+        window.scrollTo(0, 0);
+      }
+    }
+    return;
+  }
   activeView = view;
   for (const link of document.querySelectorAll('[data-view]')) {
     const selected = link.dataset.view === view;
@@ -396,7 +462,40 @@ function selectView() {
   }
 }
 
+function applyTopic() {
+  const custom = preset.value === 'custom';
+  const topic = activeTopic;
+  const overview = topic === 'overview';
+  const scopeUnavailable = custom && (topic === 'lobbies' || topic === 'matches');
+  const selected = reportLinks.find(link => link.dataset.report === topic);
+  for (const link of reportLinks) {
+    if (link === selected) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  document.getElementById('report-scope').hidden = !scopeUnavailable;
+  document.getElementById('archive-analysis').classList.toggle('topic-hidden', scopeUnavailable);
+  document.getElementById('benchmark').classList.toggle('topic-hidden', !overview);
+  document.getElementById('report-index').hidden = !overview || custom || sampleSummary.hidden;
+  for (const panel of document.querySelectorAll('[data-topic]')) {
+    panel.classList.toggle('topic-hidden', panel.dataset.topic !== topic);
+  }
+  const streaks = document.getElementById('analysis-streaks');
+  streaks.hidden = !streaks.querySelector('.report-panel:not([hidden], .topic-hidden)');
+  document.getElementById('streaks-title').textContent = selected.textContent;
+  const matchmaking = document.getElementById('matchmaking');
+  document.getElementById('matchmaking-title').textContent = topic === 'lobbies' || topic === 'matches'
+    ? selected.textContent : 'Reports using match details';
+  const hasData = Boolean(matchmaking.querySelector('article'));
+  const usesEnrichment = !overview && !custom && !sampleSummary.hidden;
+  matchmaking.classList.toggle('topic-hidden', !usesEnrichment || (hasData && !matchmaking.querySelector('article:not(.topic-hidden)')));
+}
+
 function renderSelectedPreset() {
+  renderSample();
+  applyTopic();
+}
+
+function renderSample() {
   for (const id of ['benchmark', 'analysis-streaks', 'streak-lengths', 'win-streaks', 'session-position', 'next-match', 'matchmaking', 'archive-analysis', 'sample-summary']) {
     document.getElementById(id).hidden = true;
   }
@@ -460,7 +559,14 @@ async function getSnapshot() {
   }
 }
 
+document.getElementById('restore-preset').addEventListener('click', () => {
+  preset.value = lastPreset;
+  preset.dispatchEvent(new Event('change'));
+  preset.focus();
+});
+
 preset.addEventListener('change', () => {
+  if (preset.value !== 'custom') lastPreset = preset.value;
   archiveRequest?.abort();
   renderSelectedPreset();
   if (preset.value === 'custom' && !filteredArchive) loadArchive();
@@ -476,7 +582,7 @@ async function loadArchive() {
   archiveRequest = request;
   archiveError = '';
   archiveSubmit.disabled = true;
-  renderArchive();
+  renderSelectedPreset();
   try {
     const query = new URLSearchParams();
     if (archiveFrom.value) query.set('from', new Date(archiveFrom.value).toISOString());
@@ -503,7 +609,7 @@ async function loadArchive() {
   } finally {
     if (archiveRequest === request) {
       archiveSubmit.disabled = false;
-      if (!request.signal.aborted) renderArchive();
+      if (!request.signal.aborted) renderSelectedPreset();
     }
   }
 }
@@ -533,21 +639,21 @@ function renderArchive() {
   output.replaceChildren(
     analysisCard('Win rate after two losses', ['Prior results', 'Win rate', 'Wins', 'Eligible'], [
       past('After two losses', report.afterTwoLosses), past('Other histories', report.otherHistories),
-    ], 'The selected dates apply to the measured match. Earlier matches in the archive establish the streak.'),
+    ], 'The selected dates apply to the measured match. Earlier matches in the archive establish the streak.', 'overview'),
     analysisCard('Win rate by streak length', ['Streak length', 'After losses', 'After wins'],
       report.byLossStreak.map((losses, index) => [
         index === 3 ? '3+' : String(index), afterGames(losses), afterGames(report.byWinStreak[index]),
-      ]), 'Each streak uses earlier observed matches from the same queue.'),
+      ]), 'Each streak uses earlier observed matches from the same queue.', 'streaks'),
     analysisCard('Win rate by match number in a session', ['Session match', 'Win rate', 'Wins', 'Eligible'],
       (report.sessionPositions ?? []).map((group, index) => past(index === 3 ? '4+' : String(index + 1), group)),
       report.sessionPositions?.length
         ? 'A session starts after a gap of at least 90 minutes between ranked starts. The archive can use earlier matches to determine position.'
-        : 'There are no session positions for the selected range.'),
+        : 'There are no session positions for the selected range.', 'sessions'),
     analysisCard('Return after the match ends', ['Follow-up', 'After a win', 'After a loss'],
       report.returnTiming.map(group => [
         group.minutes < 60 ? group.minutes + ' min' : group.minutes / 60 + ' hr',
         afterGames(group.afterWin), afterGames(group.afterLoss),
-      ]), 'Counts another observed ranked start. The full follow-up must fit inside the archive.'),
+      ]), 'Counts another observed ranked start. The full follow-up must fit inside the archive.', 'sessions'),
   );
 }
 archiveForm.addEventListener('submit', event => {

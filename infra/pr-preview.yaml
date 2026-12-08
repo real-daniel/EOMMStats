@@ -1,0 +1,98 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Password-protected EOMM preview with an independent API and Java Lambda for one pull request.
+
+Parameters:
+  ArtifactBucket:
+    Type: String
+    AllowedPattern: '[a-z0-9-]+'
+  ArtifactKey:
+    Type: String
+    AllowedPattern: 'previews/[0-9]+/[a-f0-9]{40}/[0-9]+-[0-9]+/backend.jar'
+  MatchDataBucket:
+    Type: String
+    AllowedPattern: 'eomm-dev-matchdata-[a-z0-9]+'
+  ExecutionRoleArn:
+    Type: String
+    AllowedPattern: 'arn:[a-z0-9-]+:iam::[0-9]{12}:role/eomm-preview-runtime'
+  PreviewAuthDigest:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '[a-f0-9]{64}'
+
+Resources:
+  PreviewLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-analysis'
+      RetentionInDays: 7
+
+  PreviewFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: PreviewLogs
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Runs the branch's dashboard and analysis endpoints behind the preview login.
+        must: Use the preview runtime role and keep application data read-only.
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-analysis'
+      Handler: com.eomm.backend.analyze.AnalysisApiHandler
+      Runtime: java21
+      Role: !Ref ExecutionRoleArn
+      Timeout: 15
+      MemorySize: 512
+      Code:
+        S3Bucket: !Ref ArtifactBucket
+        S3Key: !Ref ArtifactKey
+      Environment:
+        Variables:
+          BENCHMARK_BUCKET: !Ref MatchDataBucket
+          LOOKUP_PREVIEW_AUTH_SHA256: !Ref PreviewAuthDigest
+
+  PreviewApi:
+    Type: AWS::ApiGatewayV2::Api
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Provides a stable URL for the lifetime of a pull request.
+        must: Expose only preview routes and throttle requests before invoking Lambda.
+    Properties:
+      Name: !Ref AWS::StackName
+      ProtocolType: HTTP
+  PreviewStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref PreviewApi
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 15
+        ThrottlingRateLimit: 5
+  PreviewIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref PreviewApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt PreviewFunction.Arn
+      PayloadFormatVersion: '2.0'
+  PreviewGet:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref PreviewApi
+      RouteKey: GET /preview/{asset}
+      Target: !Sub 'integrations/${PreviewIntegration}'
+  PreviewLookup:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref PreviewApi
+      RouteKey: POST /preview/player-lookup
+      Target: !Sub 'integrations/${PreviewIntegration}'
+  PreviewInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref PreviewFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${PreviewApi}/$default/*/preview/*'
+
+Outputs:
+  PreviewUrl:
+    Value: !Sub '${PreviewApi.ApiEndpoint}/preview/index.html'

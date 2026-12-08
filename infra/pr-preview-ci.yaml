@@ -1,0 +1,215 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Isolated artifact storage and short-lived GitHub deployment access for EOMM pull request previews.
+
+Parameters:
+  GitHubSubject:
+    Type: String
+    AllowedPattern: 'repo:real-daniel@[0-9]+/EOMMStats@[0-9]+:environment:aws-preview'
+  MatchDataBucket:
+    Type: String
+    AllowedPattern: 'eomm-dev-matchdata-[a-z0-9]+'
+
+Resources:
+  Artifacts:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpirePreviewJars
+            Status: Enabled
+            Prefix: previews/
+            ExpirationInDays: 30
+  ArtifactsPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Artifacts
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt Artifacts.Arn, !Sub '${Artifacts.Arn}/*']
+            Condition:
+              Bool:
+                'aws:SecureTransport': 'false'
+
+  RuntimeRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Runs branch code with access to published dashboard results.
+        must: Allow only specific reads and preview logging.
+    Properties:
+      RoleName: eomm-preview-runtime
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: PreviewRuntime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/eomm-preview-pr-*-analysis:*'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:s3:::${MatchDataBucket}/cohorts/deadlock/ranked/latest/benchmark.json'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${MatchDataBucket}/cohorts/deadlock/ranked/rolling/snapshots/latest.json'
+                  - !Sub 'arn:${AWS::Partition}:s3:::${MatchDataBucket}/cohorts/deadlock/ranked/rolling/archive/index-v1.json.gz'
+
+  StackRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Lets CloudFormation provision the preview stack from the published template.
+        must: Limit the role to preview stacks and pass only the preview Lambda role.
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudformation.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                'aws:SourceAccount': !Ref AWS::AccountId
+              ArnLike:
+                'aws:SourceArn': !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/eomm-preview-pr-*/*'
+      Policies:
+        - PolicyName: PreviewResources
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: [!Sub '${Artifacts.Arn}/previews/*', !Sub '${Artifacts.Arn}/templates/pr-preview.yaml']
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt RuntimeRole.Arn
+                Condition:
+                  StringEquals:
+                    'iam:PassedToService': lambda.amazonaws.com
+              - Effect: Allow
+                Action: iam:GetRole
+                Resource: !GetAtt RuntimeRole.Arn
+              - Effect: Allow
+                Action:
+                  - lambda:AddPermission
+                  - lambda:CreateFunction
+                  - lambda:DeleteFunction
+                  - lambda:GetFunction
+                  - lambda:GetFunctionConfiguration
+                  - lambda:GetPolicy
+                  - lambda:ListTags
+                  - lambda:RemovePermission
+                  - lambda:TagResource
+                  - lambda:UntagResource
+                  - lambda:UpdateFunctionCode
+                  - lambda:UpdateFunctionConfiguration
+                Resource: !Sub 'arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:eomm-preview-pr-*-analysis'
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:DeleteLogGroup
+                  - logs:DeleteRetentionPolicy
+                  - logs:ListTagsForResource
+                  - logs:PutRetentionPolicy
+                  - logs:TagResource
+                  - logs:UntagResource
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/eomm-preview-pr-*-analysis'
+              - Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - apigateway:GET
+                  - apigateway:POST
+                  - apigateway:PATCH
+                  - apigateway:DELETE
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*'
+              # The Stage CloudFormation handler uses these actions for its system tags.
+              - Effect: Allow
+                Action: [apigateway:TagResource, apigateway:UntagResource]
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/stages'
+                  - !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/*/stages/*'
+
+  GitHubRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Lets the protected GitHub deploy job ship versioned Java artifacts and manage preview stacks.
+        must: Use only the operator-published template through the preview stack role.
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                'token.actions.githubusercontent.com:aud': sts.amazonaws.com
+                'token.actions.githubusercontent.com:sub': !Ref GitHubSubject
+      Policies:
+        - PolicyName: DeployPreviews
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:PutObject, s3:GetObject]
+                Resource: !Sub '${Artifacts.Arn}/previews/*'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${Artifacts.Arn}/templates/pr-preview.yaml'
+              - Effect: Allow
+                Action: [cloudformation:CreateStack, cloudformation:UpdateStack]
+                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/eomm-preview-pr-*/*'
+                Condition:
+                  StringEquals:
+                    'cloudformation:RoleArn': !GetAtt StackRole.Arn
+                    'cloudformation:TemplateUrl': !Sub 'https://${Artifacts}.s3.${AWS::Region}.${AWS::URLSuffix}/templates/pr-preview.yaml'
+              - Effect: Allow
+                Action: [cloudformation:DescribeStacks, cloudformation:DeleteStack]
+                Resource: !Sub 'arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/eomm-preview-pr-*/*'
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt StackRole.Arn
+                Condition:
+                  StringEquals:
+                    'iam:PassedToService': cloudformation.amazonaws.com
+
+Outputs:
+  ArtifactBucket:
+    Value: !Ref Artifacts
+  GitHubRoleArn:
+    Value: !GetAtt GitHubRole.Arn
+  StackRoleArn:
+    Value: !GetAtt StackRole.Arn
+  RuntimeRoleArn:
+    Value: !GetAtt RuntimeRole.Arn
+  TemplateUrl:
+    Value: !Sub 'https://${Artifacts}.s3.${AWS::Region}.${AWS::URLSuffix}/templates/pr-preview.yaml'

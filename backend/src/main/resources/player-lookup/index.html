@@ -142,7 +142,7 @@
 
       <section id="results" class="report-section" aria-labelledby="results-title" hidden>
         <div class="section-heading">
-          <h2 id="results-title">Recent matches</h2>
+          <h2 id="results-title">Season match history</h2>
           <p id="sample-details" class="muted small"></p>
         </div>
         <div class="surface history-controls">
@@ -159,12 +159,25 @@
           </div>
           <p id="history-count" class="muted small" role="status"></p>
         </div>
-        <div class="surface history-panel table-wrap" tabindex="0" role="region" aria-label="Recent matches">
+        <div class="surface history-panel table-wrap" tabindex="0" role="region" aria-label="Season matches">
           <table>
             <thead><tr><th scope="col">Match ID</th><th scope="col">Played</th><th scope="col">Queue</th><th scope="col">Result</th><th scope="col">Prior results</th></tr></thead>
             <tbody id="match-rows"></tbody>
           </table>
         </div>
+        <nav id="history-pages" class="history-pages" aria-label="Match history pages" hidden>
+          <button id="history-prev" type="button">Previous</button>
+          <span id="history-page" class="small muted" role="status"></span>
+          <button id="history-next" type="button">Next</button>
+        </nav>
+        <section id="player-match-detail" class="surface report-panel spaced" aria-labelledby="player-match-title" hidden>
+          <div class="match-detail-heading">
+            <h3 id="player-match-title" tabindex="-1"></h3>
+            <button id="close-match-detail" class="match-detail-button" type="button">Back to matches</button>
+          </div>
+          <p id="player-match-status" class="method" role="status"></p>
+          <div id="player-match-stats"></div>
+        </section>
         <div id="queue-results" class="report-grid spaced"></div>
         <details class="method">
           <summary>Which matches count toward the comparison?</summary>

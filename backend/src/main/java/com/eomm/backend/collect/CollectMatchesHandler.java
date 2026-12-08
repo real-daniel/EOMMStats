@@ -12,6 +12,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -27,17 +28,25 @@ public final class CollectMatchesHandler implements RequestHandler<CollectMatche
 
     private final URI deadlockBase;
     private final String deadlockApiKey;
+    private final Clock clock;
 
     public CollectMatchesHandler() {
         this(URI.create("https://api.deadlock-api.com"), System.getenv("DEADLOCK_API_KEY"));
     }
 
     CollectMatchesHandler(URI deadlockBase, String deadlockApiKey) {
+        this(deadlockBase, deadlockApiKey, Clock.systemUTC());
+    }
+
+    CollectMatchesHandler(URI deadlockBase, String deadlockApiKey, Clock clock) {
         this.deadlockBase = deadlockBase;
         this.deadlockApiKey = deadlockApiKey;
+        this.clock = clock;
     }
 
     public record Request(PlayerReference player, int limit) {}
+    public record Season(String name, long startEpochSeconds, long endEpochSeconds) {}
+    public record SeasonHistory(Season season, RawMatchHistory history) {}
 
     @Override
     public RawMatchHistory handleRequest(Request request, Context context) {
@@ -53,12 +62,59 @@ public final class CollectMatchesHandler implements RequestHandler<CollectMatche
     }
 
 
-    private List<String> collectDeadlock(String playerId, int limit) {
+    public SeasonHistory collectSeason(PlayerReference player) {
+        long now = clock.instant().getEpochSecond();
+        JsonNode seasons = get(deadlockBase.resolve("/v1/assets/ranked-seasons"));
+        Season season = activeSeason(seasons, now);
+        var matches = new ArrayList<String>();
+        for (JsonNode match : matchHistory(player.playerId())) {
+            long start = ProviderJson.nonnegative(match.path("start_time"), "start_time");
+            if (start >= season.startEpochSeconds() && start < season.endEpochSeconds() && start <= now) {
+                matches.add(match.toString());
+            }
+        }
+        return new SeasonHistory(season, new RawMatchHistory(player, List.copyOf(matches)));
+    }
+
+    private static Season activeSeason(JsonNode seasons, long now) {
+        for (JsonNode season : ProviderJson.array(seasons, "Deadlock ranked seasons")) {
+            if (!"normal".equals(season.path("ranked_type").asText())) {
+                continue;
+            }
+            long first = Long.MAX_VALUE;
+            long last = 0;
+            boolean active = false;
+            for (JsonNode interval : ProviderJson.array(season.path("intervals"), "Deadlock ranked season intervals")) {
+                long start = ProviderJson.nonnegative(interval.path("start_timestamp"), "start_timestamp");
+                long end = ProviderJson.nonnegative(interval.path("end_timestamp"), "end_timestamp");
+                if (start >= end) {
+                    throw new IllegalArgumentException("Deadlock returned an invalid ranked season interval");
+                }
+                first = Math.min(first, start);
+                last = Math.max(last, end);
+                active |= start <= now && now < end;
+            }
+            if (active) {
+                return new Season(ProviderJson.text(season.path("name"), "ranked season name"), first, last);
+            }
+        }
+        throw new IllegalStateException("Deadlock did not report an active ranked season");
+    }
+
+    JsonNode matchHistory(String playerId) {
         long accountId = ProviderJson.deadlockAccountId(playerId);
         URI uri = deadlockBase.resolve("/v1/players/" + accountId + "/match-history");
-        JsonNode history = get(uri);
+        return ProviderJson.array(get(uri), "Deadlock match history");
+    }
+
+    JsonNode rankedMatch(String matchId) {
+        return get(deadlockBase.resolve("/v1/matches/metadata?match_mode=ranked&game_mode=normal&limit=1&match_ids="
+                + matchId + "&extra_player_columns=player_rank_initial_display_rank"));
+    }
+
+    private List<String> collectDeadlock(String playerId, int limit) {
         List<JsonNode> matches = new ArrayList<>();
-        ProviderJson.array(history, "Deadlock match history").forEach(matches::add);
+        matchHistory(playerId).forEach(matches::add);
         return matches.stream()
                 .sorted(Comparator.comparingLong((JsonNode match) ->
                         ProviderJson.nonnegative(match.path("start_time"), "start_time")).reversed())

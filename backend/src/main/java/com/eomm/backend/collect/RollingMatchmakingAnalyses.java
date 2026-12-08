@@ -1,13 +1,11 @@
 package com.eomm.backend.collect;
 
-import com.eomm.backend.analyze.LobbyDifficultyEndpoint;
 import com.eomm.backend.analyze.LobbyPatternsEndpoint;
 import com.eomm.backend.analyze.MatchShapeEndpoint;
 import com.eomm.backend.analyze.PatchComparisonEndpoint;
 import com.eomm.backend.analyze.ReturnTimingEndpoint;
 import com.eomm.backend.analyze.SessionMatchmakingEndpoint;
 import com.eomm.backend.analyze.StreakBaselineEndpoint;
-import com.eomm.backend.analyze.TeammateLuckEndpoint;
 import com.eomm.backend.collect.RankedMatchEvidence.Lobby;
 import com.eomm.backend.collect.RankedMatchEvidence.Participant;
 import com.eomm.backend.model.Match;
@@ -18,7 +16,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,7 +24,6 @@ import java.util.stream.Stream;
 /** Adapts a bounded slice of the rolling collection to the same services used by the analysis API. */
 final class RollingMatchmakingAnalyses {
     private static final String QUEUE = DeadlockCohortCollector.QUEUE;
-    private static final int PRIOR_GAMES = 10;
     private static final int PATCH_FOLLOW_UP_SECONDS = 1800;
     private static final Comparator<Match> MATCH_ORDER = Comparator.comparingLong(Match::startedAtEpochSeconds)
             .thenComparing(Match::id);
@@ -77,24 +73,18 @@ final class RollingMatchmakingAnalyses {
     Report analyze(DeadlockRollingCollector.Range range, List<MatchHistory> panel, List<String> shapeIds) {
         long start = range.start().getEpochSecond();
         long end = range.end().getEpochSecond();
-        var difficulty = new ArrayList<LobbyDifficultyEndpoint.PlayerHistory>();
         var patterns = new ArrayList<LobbyPatternsEndpoint.PlayerHistory>();
         var session = new ArrayList<SessionMatchmakingEndpoint.PlayerHistory>();
-        // One focal observation per distinct lobby for teammate luck.
-        var luck = new LinkedHashMap<String, TeammateLuckEndpoint.Lobby>();
         var timed = new ArrayList<List<ReturnTimingEndpoint.TimedMatch>>();
         int observations = 0;
         int rosterObservations = 0;
         for (MatchHistory history : panel) {
             String account = history.player().playerId();
-            var playerDifficulty = new ArrayList<LobbyDifficultyEndpoint.Observation>();
             var playerPatterns = new ArrayList<LobbyPatternsEndpoint.Assignment>();
             var playerSessions = new ArrayList<SessionMatchmakingEndpoint.Observation>();
             var games = new ArrayList<ReturnTimingEndpoint.TimedMatch>();
             long lastEnd = 0;
             boolean completeTiming = true;
-            int losses = 0;
-            int prior = 0;
             for (Match match : history.matches()) {
                 observations++;
                 long began = match.startedAtEpochSeconds();
@@ -106,27 +96,16 @@ final class RollingMatchmakingAnalyses {
                     lastEnd = finished;
                 }
                 var roster = roster(evidence.lobby(match.id()), account);
-                Integer rank = roster == null ? null : roster.player().rank();
-                var allies = roster == null ? List.<Participant>of() : roster.teammates();
                 var rivals = roster == null ? List.<Participant>of() : roster.opponents();
                 if (roster != null) {
                     rosterObservations++;
                 }
-                playerDifficulty.add(new LobbyDifficultyEndpoint.Observation(match.id(), began,
-                        began >= patch ? Long.toString(patch) : null, match.outcome(), rank, ranks(allies), ranks(rivals)));
                 playerPatterns.add(new LobbyPatternsEndpoint.Assignment(match.id(), QUEUE, began, match.outcome(),
                         RankedMatchEvidence.TEAM_SIZE, rivals.stream().map(Participant::account).toList(),
                         null, null, roster == null ? null : roster.lobby().rankSpread()));
                 playerSessions.add(new SessionMatchmakingEndpoint.Observation(match.id(), began, QUEUE, match.outcome(),
                         forecast(roster)));
-                if (!luck.containsKey(match.id())) {
-                    luck.put(match.id(), new TeammateLuckEndpoint.Lobby(match.id(), QUEUE, RankedMatchEvidence.TEAM_SIZE,
-                            priorRecords(allies, began), priorRecords(rivals, began), prior < 2 ? null : losses >= 2));
-                }
-                losses = match.outcome() == Outcome.LOSS ? losses + 1 : 0;
-                prior++;
             }
-            difficulty.add(new LobbyDifficultyEndpoint.PlayerHistory(account, playerDifficulty));
             patterns.add(new LobbyPatternsEndpoint.PlayerHistory(account, playerPatterns));
             session.add(new SessionMatchmakingEndpoint.PlayerHistory(account, playerSessions));
             if (completeTiming) {
@@ -137,8 +116,6 @@ final class RollingMatchmakingAnalyses {
         return new Report(
                 new Coverage(panel.size(), observations, rosterObservations, timed.size(), shapeIds.size(),
                         evidence.failedBatches()),
-                new LobbyDifficultyEndpoint().analyze(new LobbyDifficultyEndpoint.Request(difficulty)),
-                teammateLuck(new TeammateLuckEndpoint.Request(List.copyOf(luck.values()), PRIOR_GAMES)),
                 panel.isEmpty() ? null : new StreakBaselineEndpoint().analyze(
                         new StreakBaselineEndpoint.Request(panel, 3, 300)),
                 returnTiming(timed, start, end),
@@ -149,10 +126,6 @@ final class RollingMatchmakingAnalyses {
                 new LobbyPatternsEndpoint().analyze(new LobbyPatternsEndpoint.Request(1440, patterns)));
     }
 
-    private static List<Integer> ranks(List<Participant> players) {
-        return players.stream().map(Participant::rank).toList();
-    }
-
     private static Roster roster(Lobby lobby, String account) {
         if (lobby == null || !lobby.completeRoster()) {
             return null;
@@ -161,37 +134,12 @@ final class RollingMatchmakingAnalyses {
             var team = team0 ? lobby.team0() : lobby.team1();
             for (Participant player : team) {
                 if (player.account().equals(account)) {
-                    return new Roster(lobby, team0, player, team.stream().filter(p -> !p.equals(player)).toList(),
+                    return new Roster(lobby, team0,
                             team0 ? lobby.team1() : lobby.team0());
                 }
             }
         }
         return null;
-    }
-
-    private List<TeammateLuckEndpoint.PriorRecord> priorRecords(List<Participant> players, long before) {
-        return players.stream().map(player -> {
-            var matches = priorMatches.getOrDefault(player.account(), List.of());
-            int games = 0;
-            int wins = 0;
-            for (int index = firstMatchAtOrAfter(matches, before) - 1; index >= 0 && games < PRIOR_GAMES; index--) {
-                Match match = matches.get(index);
-                long finished = evidence.end(match.id());
-                if (finished > match.startedAtEpochSeconds() && finished <= before) {
-                    games++;
-                    wins += match.outcome() == Outcome.WIN ? 1 : 0;
-                }
-            }
-            return new TeammateLuckEndpoint.PriorRecord(wins, games);
-        }).toList();
-    }
-
-    static Luck teammateLuck(TeammateLuckEndpoint.Request input) {
-        var report = new TeammateLuckEndpoint().analyze(input);
-        var queue = report.queues().isEmpty() ? null : report.queues().getFirst();
-        return new Luck(report.priorGames(), queue == null ? 0 : queue.matches(),
-                queue == null ? 0 : queue.comparableMatches(), queue == null ? null : queue.meanWinRateGap(),
-                report.cohortComparisons());
     }
 
     private static List<ReturnHorizon> returnTiming(List<List<ReturnTimingEndpoint.TimedMatch>> histories,
@@ -314,20 +262,17 @@ final class RollingMatchmakingAnalyses {
         return left;
     }
 
-    private record Roster(Lobby lobby, boolean team0, Participant player, List<Participant> teammates,
+    private record Roster(Lobby lobby, boolean team0,
                           List<Participant> opponents) {}
 
     record Coverage(int panelPlayers, int playerMatches, int completeRosterObservations, int timedPlayers,
                     int selectedTimelineMatches, int failedEnrichmentBatches) {}
 
-    record Luck(int priorGames, int matches, int comparableMatches, Double meanWinRateGap,
-                List<TeammateLuckEndpoint.CohortComparison> cohortComparisons) {}
-
     record Returns(int eligible, int returned, int censored) {}
 
     record ReturnHorizon(int minutes, Returns afterWin, Returns afterLoss) {}
 
-    record Report(Coverage coverage, LobbyDifficultyEndpoint.Result lobbyDifficulty, Luck teammateLuck,
+    record Report(Coverage coverage,
                   StreakBaselineEndpoint.Result streakBaseline, List<ReturnHorizon> returnTiming,
                   MatchShapeEndpoint.Result matchShape, PatchComparisonEndpoint.Result patchComparison,
                   SessionMatchmakingEndpoint.Result sessionMatchmaking, LobbyPatternsEndpoint.Result lobbyPatterns) {}

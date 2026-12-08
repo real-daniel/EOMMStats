@@ -130,6 +130,13 @@ tbody tr:hover { background: var(--raised); }
 .history-filters { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
 .history-filters label { display: flex; align-items: center; gap: 0.4rem; font-size: 0.8125rem; }
 .history-panel { border-top: 0; border-radius: 0 0 4px 4px; }
+.history-pages { display: flex; align-items: center; justify-content: end; gap: 0.6rem; margin-top: 0.55rem; }
+.history-pages button, .match-detail-button { background: var(--surface); color: var(--text); border-color: var(--border); }
+.history-pages button:hover, .match-detail-button:hover { background: var(--raised); }
+.history-pages button:disabled { cursor: default; }
+.match-detail-button { min-height: 0; padding: 0.2rem 0.4rem; color: var(--accent); font-weight: 600; }
+.match-detail-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding-right: 0.8rem; }
+#player-match-stats > .method { margin: 0; padding: 0.55rem 0.95rem; }
 .history-panel :is(th, td) { white-space: nowrap; }
 .history-panel td:nth-child(1) { color: var(--muted); }
 .outcome-win { color: var(--positive); font-weight: 650; }

@@ -1,5 +1,8 @@
 package com.eomm.backend.analyze;
 
+import com.eomm.backend.collect.CollectMatchesHandler.Season;
+import com.eomm.backend.collect.CollectMatchesHandler.SeasonHistory;
+import com.eomm.backend.model.PlayerReference;
 import com.eomm.backend.model.RawMatchHistory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -26,9 +29,8 @@ class PlayerLookupEndpointTest {
             "https://steamcommunity.com/profiles/76561197960265770/?l=english"})
     void resolvesSteamIdsAndRunsExistingAnalysis(String steamId) {
         var endpoint = new PlayerLookupEndpoint(request -> {
-            assertEquals("42", request.player().playerId());
-            assertEquals(20, request.limit());
-            return new RawMatchHistory(request.player(), List.of(row(3, 1), row(2, 2), row(1, 2)));
+            assertEquals("42", request.playerId());
+            return seasonHistory(request, List.of(row(3, 1), row(2, 2), row(1, 2)));
         });
 
         var result = endpoint.lookup(new PlayerLookupEndpoint.Request(steamId));
@@ -40,7 +42,7 @@ class PlayerLookupEndpointTest {
 
     @Test
     void returnsEmptyHistoryAndAnUndefinedWinRateWhenNoDataIsAvailable() {
-        var endpoint = new PlayerLookupEndpoint(request -> new RawMatchHistory(request.player(), List.of()));
+        var endpoint = new PlayerLookupEndpoint(request -> seasonHistory(request, List.of()));
 
         var result = endpoint.lookup(new PlayerLookupEndpoint.Request("42"));
 
@@ -62,7 +64,7 @@ class PlayerLookupEndpointTest {
     @ValueSource(strings = {"Sample-Player_1", "https://steamcommunity.com/id/Sample-Player_1/",
             "steamcommunity.com/id/Sample-Player_1?l=english"})
     void resolvesCustomNamesAndUrls(String input) {
-        var endpoint = new PlayerLookupEndpoint(request -> new RawMatchHistory(request.player(), List.of()), name -> {
+        var endpoint = new PlayerLookupEndpoint(request -> seasonHistory(request, List.of()), name -> {
             assertEquals("Sample-Player_1", name);
             return "76561197960265770";
         });
@@ -85,7 +87,7 @@ class PlayerLookupEndpointTest {
     @Test
     void servesLookupThroughTheExistingApiRoute() throws IOException {
         var handler = new AnalysisApiHandler(new PlayerLookupEndpoint(request ->
-                new RawMatchHistory(request.player(), List.of(row(1, 1)))));
+                seasonHistory(request, List.of(row(1, 1)))));
 
         JsonNode response = invoke(handler, "42");
 
@@ -104,6 +106,10 @@ class PlayerLookupEndpointTest {
         assertEquals(502, response.path("statusCode").intValue());
         assertEquals("Deadlock match history is unavailable. Try again in a moment.",
                 JSON.readTree(response.path("body").asText()).path("error").asText());
+    }
+
+    private static SeasonHistory seasonHistory(PlayerReference player, List<String> matches) {
+        return new SeasonHistory(new Season("Test season", 1, 70_000), new RawMatchHistory(player, matches));
     }
 
     private static String row(int id, int outcome) {

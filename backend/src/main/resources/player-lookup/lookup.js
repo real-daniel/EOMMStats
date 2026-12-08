@@ -12,6 +12,15 @@ const sampleDetails = document.querySelector('#sample-details');
 const historyQueue = document.querySelector('#history-queue');
 const historyOutcome = document.querySelector('#history-outcome');
 const historyCount = document.querySelector('#history-count');
+const historyPages = document.querySelector('#history-pages');
+const historyPrev = document.querySelector('#history-prev');
+const historyNext = document.querySelector('#history-next');
+const historyPageLabel = document.querySelector('#history-page');
+const playerMatchDetail = document.querySelector('#player-match-detail');
+const playerMatchTitle = document.querySelector('#player-match-title');
+const playerMatchStatus = document.querySelector('#player-match-status');
+const playerMatchStats = document.querySelector('#player-match-stats');
+const HISTORY_PAGE_SIZE = 50;
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
 const signedPercent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -41,6 +50,10 @@ let activeView;
 let activeTopic = 'overview';
 let lastPreset = preset.value;
 let lookupMatches = [];
+let lookupAccount;
+let historyPage = 0;
+let detailRequest;
+let inspectedMatchButton;
 const reportLinks = [...document.querySelectorAll('[data-report]')];
 
 const queueNames = new Map([
@@ -118,9 +131,9 @@ function benchmarkSeries(groups) {
   return series;
 }
 
-function showLookup({ history, streakOutcomes, matchLimit }) {
+function showLookup({ history, streakOutcomes, season }) {
   if (history.matches.length === 0) {
-    message(status, `No recent matches were available for Steam account ${history.player.playerId}.`);
+    message(status, `No observed matches in ${season.name} for Steam account ${history.player.playerId}.`);
     return;
   }
 
@@ -136,44 +149,117 @@ function showLookup({ history, streakOutcomes, matchLimit }) {
   });
 
   lookupMatches = history.matches.toReversed().map(match => ({ ...match, comparison: groups.get(match.id) }));
+  lookupAccount = history.player.playerId;
+  historyPage = 0;
   const queues = new Set(lookupMatches.map(match => match.queueId));
   historyQueue.replaceChildren(new Option('All queues', ''), ...[...queues].map(queue => new Option(queueName(queue), queue)));
   historyOutcome.value = '';
   queueResults.replaceChildren(...cards);
   renderHistory();
-  const firstPlayed = new Date(history.matches[0].startedAtEpochSeconds * 1000);
-  const lastPlayed = new Date(history.matches.at(-1).startedAtEpochSeconds * 1000);
-  const sampleRange = sampleDate.formatRange(firstPlayed, lastPlayed);
-  sampleDetails.textContent = `Steam account ${history.player.playerId} · ${history.matches.length} of up to ${matchLimit} recent matches · ${sampleRange}`;
+  const started = sampleDate.format(season.startEpochSeconds * 1000);
+  sampleDetails.textContent = `${season.name} · Since ${started} · Steam account ${lookupAccount}`;
   results.hidden = false;
-  message(status, `Loaded ${history.matches.length} recent matches.`);
+  message(status, `Loaded ${number.format(history.matches.length)} observed matches in ${season.name}.`);
 }
 
 function renderHistory() {
   const queue = historyQueue.value;
   const outcome = historyOutcome.value;
   const matches = lookupMatches.filter(match => (!queue || match.queueId === queue) && (!outcome || match.outcome === outcome));
-  const rows = matches.map(match => {
+  const pages = Math.max(1, Math.ceil(matches.length / HISTORY_PAGE_SIZE));
+  const offset = historyPage * HISTORY_PAGE_SIZE;
+  const rows = matches.slice(offset, offset + HISTORY_PAGE_SIZE).map(match => {
     const row = element('tr');
-    row.append(element('td', match.id), element('td', date.format(match.startedAtEpochSeconds * 1000)),
+    const id = element('td');
+    if (match.queueId === '1:4') {
+      const inspect = element('button', match.id, 'match-detail-button');
+      inspect.type = 'button';
+      inspect.setAttribute('aria-label', 'Inspect ranked match ' + match.id);
+      inspect.addEventListener('click', () => {
+        inspectedMatchButton = inspect;
+        inspectMatch(match.id);
+      });
+      id.append(inspect);
+    } else {
+      id.textContent = match.id;
+    }
+    row.append(id, element('td', date.format(match.startedAtEpochSeconds * 1000)),
       element('td', queueName(match.queueId)), element('td', outcomeNames[match.outcome], `outcome-${match.outcome.toLowerCase()}`),
       element('td', match.comparison ?? '—', 'muted'));
     return row;
   });
   if (!rows.length) {
     const row = element('tr');
-    const empty = element('td', 'No recent matches match these filters.', 'muted');
+    const empty = element('td', 'No season matches match these filters.', 'muted');
     empty.colSpan = 5;
     row.append(empty);
     rows.push(row);
   }
   matchRows.replaceChildren(...rows);
-  historyCount.textContent = `${matches.length} of ${lookupMatches.length} matches`;
+  historyCount.textContent = `${number.format(matches.length)} of ${number.format(lookupMatches.length)} matches`;
+  historyPages.hidden = pages < 2;
+  historyPrev.disabled = historyPage === 0;
+  historyNext.disabled = historyPage >= pages - 1;
+  historyPageLabel.textContent = `Page ${historyPage + 1} of ${pages}`;
   for (const card of queueResults.children) card.hidden = Boolean(queue && card.dataset.queue !== queue);
 }
 
-historyQueue.addEventListener('change', renderHistory);
-historyOutcome.addEventListener('change', renderHistory);
+for (const filter of [historyQueue, historyOutcome]) {
+  filter.addEventListener('change', () => {
+    historyPage = 0;
+    renderHistory();
+  });
+}
+historyPrev.addEventListener('click', () => {
+  historyPage--;
+  renderHistory();
+});
+historyNext.addEventListener('click', () => {
+  historyPage++;
+  renderHistory();
+});
+document.querySelector('#close-match-detail').addEventListener('click', () => {
+  detailRequest?.abort();
+  playerMatchDetail.hidden = true;
+  if (inspectedMatchButton?.isConnected) inspectedMatchButton.focus();
+  else historyQueue.focus();
+});
+
+async function inspectMatch(matchId) {
+  detailRequest?.abort();
+  const request = new AbortController();
+  detailRequest = request;
+  playerMatchTitle.textContent = 'Ranked match ' + matchId;
+  playerMatchStats.replaceChildren();
+  message(playerMatchStatus, 'Loading lobby ranks and prior results…');
+  playerMatchDetail.hidden = false;
+  playerMatchTitle.focus();
+  try {
+    const response = await fetch('player-lookup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: request.signal,
+      body: JSON.stringify({ steamId: lookupAccount, matchId }),
+    });
+    const report = await response.json();
+    if (request.signal.aborted) return;
+    if (!response.ok) throw new Error(report.error ?? 'Lobby details are unavailable.');
+    const rank = team => team.meanRank == null ? '—' : decimals.format(team.meanRank);
+    const rankCoverage = team => `${team.rankedPlayers} of ${team.rosterPlayers}`;
+    const lucky = report.teammateLuck;
+    const table = dataTable('Matchmaking details', ['Measure', 'Teammates', 'Opponents'], [
+      ['Mean pre-match rank (rank steps)', rank(report.allies), rank(report.opponents)],
+      ['Players with rank data', rankCoverage(report.allies), rankCoverage(report.opponents)],
+      ['Prior ranked win rate', displayRate(lucky?.teammateMeanWinRate), displayRate(lucky?.opponentMeanWinRate)],
+    ]);
+    const gap = lucky?.winRateGap == null ? 'Teammate luck is unavailable for this lobby.'
+      : 'Teammate luck · ' + signedPercent.format(lucky.winRateGap) + ' ally − opponent win-rate difference';
+    playerMatchStats.replaceChildren(table, element('p', gap, 'method'),
+      element('p', 'Uses up to 10 completed ranked games per player before this match, with smoothing toward 50%. '
+        + report.playersWithHistory + ' of 11 roster members had usable history. Teammates exclude the player you looked up.', 'method'));
+    message(playerMatchStatus, '');
+  } catch (failure) {
+    if (!request.signal.aborted) message(playerMatchStatus, failure.message);
+  }
+}
 
 function renderBenchmark({ sample, results: benchmark, analyses, matchmaking }) {
   message(sampleState, '');
@@ -309,7 +395,7 @@ function showMatchmaking(data) {
   const rateDifference = (value) => value == null ? '—' : signedPercent.format(value);
   const rate = (events, eligible) => rateCell(eligible ? events / eligible : null, eligible);
   const queue = (result) => result?.queues.find((item) => item.queueId === '1:4');
-  const { coverage, lobbyDifficulty, teammateLuck, streakBaseline, returnTiming,
+  const { coverage, streakBaseline, returnTiming,
     matchShape, patchComparison, sessionMatchmaking, lobbyPatterns } = data;
   let sample = num(coverage.panelPlayers) + ' sampled players · ' + num(coverage.playerMatches)
     + ' player-matches · ' + num(coverage.completeRosterObservations) + ' with a full roster';
@@ -317,22 +403,6 @@ function showMatchmaking(data) {
   document.querySelector('#matchmaking-coverage').textContent = sample;
   const cards = [];
   const addReport = (topic, title, columns, rows, detail) => cards.push(analysisCard(title, columns, rows, detail, topic));
-
-  addReport('lobbies', 'Lobby difficulty after two losses', ['Rank metric', 'After losses', 'Other', 'Difference'], [
-    ['Mean teammate rank', lobbyDifficulty.teammateMeanRank],
-    ['Mean opponent rank', lobbyDifficulty.opponentMeanRank],
-    ['Lobby rank spread', lobbyDifficulty.lobbyRankSpread],
-  ].map(([label, metric]) => [label, metric.afterTwoLosses == null ? '—' : decimals.format(metric.afterTwoLosses),
-    metric.otherHistories == null ? '—' : decimals.format(metric.otherHistories), signed(metric.difference)]),
-  num(lobbyDifficulty.comparablePlayers) + ' players had comparable observations at the same displayed rank, patch and UTC hour. '
-    + 'One rank sub-tier counts as one step.');
-
-  const luck = teammateLuck.cohortComparisons[0];
-  addReport('lobbies', 'Teammate luck', ['Prior results', 'Ally − opponent win rate', 'Comparable'], [
-    ['All sampled lobbies', rateDifference(teammateLuck.meanWinRateGap), num(teammateLuck.comparableMatches)],
-    ['After two losses', rateDifference(luck?.afterTwoLosses.meanWinRateGap), num(luck?.afterTwoLosses.comparableMatches)],
-    ['Other histories', rateDifference(luck?.otherHistories.meanWinRateGap), num(luck?.otherHistories.comparableMatches)],
-  ], num(teammateLuck.matches) + ' distinct lobbies sampled. Rates use up to 10 earlier completed ranked matches per roster member, with smoothing toward 50%.');
 
   const baseline = queue(streakBaseline);
   addReport('streaks', 'Streaks vs. shuffled outcomes', ['Run type', 'Observed', 'Expected', '95% null interval'],
@@ -401,12 +471,10 @@ function showMatchmaking(data) {
       String(fromHourUtc).padStart(2, '0') + ':00–' + String(untilHourUtc).padStart(2, '0') + ':00 UTC', summary,
     ]),
   ] : [];
-  addReport('lobbies', 'Repeat opponents and party coverage', ['Start time', 'Repeat opponents', 'Rank spread'],
+  addReport('lobbies', 'Repeat opponents and rank spread', ['Start time', 'Repeat opponents', 'Rank spread'],
     bands.map(([label, group]) => [label, rate(group.repeatOpponents.assignmentsWithRepeat,
       group.repeatOpponents.eligibleAssignments), num(group.rankSpread.meanRankSpread)]),
-  'Rematches use the prior 24 hours of each sampled history. '
-    + num(lobbyPatterns.overall.parties.knownPartyAssignments) + ' of ' + num(lobbyPatterns.overall.assignments)
-    + ' assignments have verified party size.');
+  'Rematches use the prior 24 hours of each sampled history. Rank spread uses lobbies with complete pre-match ranks.');
   document.querySelector('#matchmaking-cards').replaceChildren(...cards);
   section.hidden = false;
 }
@@ -643,6 +711,8 @@ selectView();
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const steamId = input.value.trim();
+  detailRequest?.abort();
+  playerMatchDetail.hidden = true;
   message(error, '');
   results.hidden = true;
   if (!steamId) {
@@ -654,7 +724,7 @@ form.addEventListener('submit', async (event) => {
 
   button.disabled = true;
   button.textContent = 'Looking up…';
-  message(status, 'Loading Deadlock match history…');
+  message(status, 'Loading Deadlock season history…');
   try {
     const response = await fetch('player-lookup', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ steamId }),

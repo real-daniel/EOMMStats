@@ -71,7 +71,7 @@ class DeadlockRollingCollectorTest {
     }
 
     @Test
-    void publishesAllMatchmakingAnalysesWithAggregateEvidence() throws Exception {
+    void publishesPopulationMatchmakingAnalysesWithAggregateEvidence() throws Exception {
         var rows = JSON.createArrayNode();
         addMatch(rows, 11, "2026-12-05 06:00:00", false);
         addMatch(rows, 12, "2026-12-05 06:20:00", false);
@@ -106,7 +106,8 @@ class DeadlockRollingCollectorTest {
         var dashboard = JSON.valueToTree(report).path("snapshots").path("12h").path("matchmaking");
         assertEquals(12, dashboard.at("/coverage/panelPlayers").asInt());
         assertEquals(36, dashboard.at("/coverage/completeRosterObservations").asInt());
-        assertEquals(2, dashboard.at("/teammateLuck/comparableMatches").asInt());
+        assertFalse(dashboard.has("teammateLuck"));
+        assertFalse(dashboard.has("lobbyDifficulty"));
         assertEquals(3, dashboard.at("/returnTiming").size());
         assertEquals(2, dashboard.at("/matchShape/overall/stomps/stompMatches").asInt());
         assertEquals(1, dashboard.at("/matchShape/overall/comebacks/comebackMatches").asInt());

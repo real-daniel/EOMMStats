@@ -131,7 +131,9 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
     }
 
     private Response lookup(JsonNode event) throws IOException {
-        return response(200, playerLookup.lookup(readBody(event, PlayerLookupEndpoint.Request.class)));
+        var request = readBody(event, PlayerLookupEndpoint.Request.class);
+        return response(200, request != null && request.matchId() != null
+                ? playerLookup.inspect(request) : playerLookup.lookup(request));
     }
 
     private static <T> T readBody(JsonNode event, Class<T> type) throws IOException {

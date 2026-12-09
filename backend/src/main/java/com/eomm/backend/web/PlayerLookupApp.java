@@ -144,7 +144,8 @@ public final class PlayerLookupApp {
             exchange.getResponseHeaders().set("Content-Security-Policy",
                     "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self' "
                             + DeadlockStats.IMAGE_SOURCE
-                            + " https://cdn.akamai.steamstatic.com/apps/deadlock/images/react/cityneversleeps/fairfax_plaza_01.jpg");
+                            + " https://cdn.akamai.steamstatic.com/apps/deadlock/images/react/cityneversleeps/fairfax_plaza_01.jpg;"
+                            + " font-src 'self' https://fonts.gstatic.com/s/comicneue/");
             send(exchange, 200, type, resource.readAllBytes());
         }
     }

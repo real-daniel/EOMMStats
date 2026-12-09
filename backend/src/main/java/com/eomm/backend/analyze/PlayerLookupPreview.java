@@ -18,7 +18,8 @@ final class PlayerLookupPreview {
             "lookup.js", "text/javascript; charset=utf-8");
     private static final String CSP =
             "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self' "
-                    + DeadlockStats.IMAGE_SOURCE;
+                    + DeadlockStats.IMAGE_SOURCE
+                    + " https://cdn.akamai.steamstatic.com/apps/deadlock/images/react/cityneversleeps/fairfax_plaza_01.jpg";
 
     private final byte[] authDigest;
 

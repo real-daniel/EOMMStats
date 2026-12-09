@@ -16,7 +16,22 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font-size: 0.9375rem; line-height: 1.5; }
+body {
+  --city-art: url("https://cdn.akamai.steamstatic.com/apps/deadlock/images/react/cityneversleeps/fairfax_plaza_01.jpg");
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(180deg, #1014192b, #15171b36 14rem, var(--bg) 38rem),
+    linear-gradient(90deg, #101419ed, #101419a6 30%, #10141929 73%),
+    var(--city-art);
+  background-repeat: no-repeat;
+  background-position: center top, center top, right -7.25rem;
+  background-size: 100% 100%, 100% 100%, max(100%, 81rem) auto;
+  color: var(--text);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
 [hidden], .topic-hidden { display: none !important; }
 a { color: var(--accent); text-underline-offset: 0.2em; }
 button, input, select { font: inherit; }
@@ -27,7 +42,7 @@ h2 { font-size: 1.25rem; line-height: 1.25; letter-spacing: -0.02em; }
 h3 { font-size: 1.04rem; line-height: 1.35; }
 strong, th { font-weight: 650; }
 .shell { width: min(100% - 3rem, 75rem); margin-inline: auto; }
-.site-header { border-bottom: 1px solid var(--border); background: #181a1f; }
+.site-header { border-bottom: 1px solid #73787f45; background: #15181ee8; }
 .header-content { display: flex; align-items: stretch; gap: clamp(1.2rem, 4vw, 3rem); min-height: 3.65rem; }
 .brand { align-self: center; color: var(--text); font-size: 1.125rem; font-weight: 750; letter-spacing: -0.045em; text-decoration: none; }
 .brand span { color: var(--accent); }
@@ -48,9 +63,20 @@ strong, th { font-weight: 650; }
 .views a:hover { color: var(--text); }
 .game-label { align-self: center; margin-left: auto; color: var(--muted); font-size: 0.8125rem; }
 
-.page-heading { margin: 2.1rem 0 1.3rem; }
+.page-heading {
+  display: grid;
+  align-content: end;
+  min-height: clamp(8.5rem, 13vw, 11.5rem);
+  margin-bottom: 1.25rem;
+  padding-top: 2rem;
+}
+.page-heading h1 {
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(2.35rem, 5vw, 3.7rem);
+  letter-spacing: -0.045em;
+}
 .page-heading p { margin-top: 0.45rem; }
-.report-toolbar { display: flex; justify-content: space-between; align-items: stretch; gap: 1rem; margin-bottom: 0.9rem; border-block: 1px solid var(--border); }
+.report-toolbar { display: flex; justify-content: space-between; align-items: stretch; gap: 1rem; margin-bottom: 0.9rem; border-block: 1px solid var(--border); background: #181c22e6; }
 .report-nav { display: flex; align-items: stretch; gap: 0.3rem; min-width: 0; }
 .report-nav a { display: grid; place-items: center; padding: 0.65rem 0.8rem; color: var(--muted); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; font-size: 0.875rem; font-weight: 650; }
 .report-nav a:hover { background: var(--surface); color: var(--text); }
@@ -280,7 +306,15 @@ footer { margin-top: 2rem; padding: 0.85rem 0 1.75rem; border-top: 1px solid var
 
 @media (max-width: 37rem) {
   .shell { width: min(100% - 1.5rem, 75rem); }
-  .page-heading { margin: 1.4rem 0 1rem; }
+  body {
+    background-image:
+      linear-gradient(180deg, #1014193b, #15171b66 14rem, var(--bg) 28rem),
+      linear-gradient(90deg, #101419df, #10141935),
+      var(--city-art);
+    background-position: center top, center top, 54% -3rem;
+    background-size: 100% 100%, 100% 100%, auto 32rem;
+  }
+  .page-heading { min-height: 8.5rem; margin-bottom: 1rem; }
   .report-nav { justify-content: space-between; flex-wrap: wrap; gap: 0; }
   .report-nav a { padding-inline: 0.42rem; font-size: 0.79rem; }
   .sample-controls { justify-content: start; }
@@ -296,6 +330,10 @@ footer { margin-top: 2rem; padding: 0.85rem 0 1.75rem; border-top: 1px solid var
   .history-panel table { min-width: 32rem; }
   .stats-status { flex-basis: 100%; margin-left: 0; }
   .views a { flex-direction: column; gap: 0.15rem; min-height: 3rem; }
+}
+
+@media (forced-colors: active) {
+  body { background-image: none; }
 }
 
 @media (max-width: 26rem) {

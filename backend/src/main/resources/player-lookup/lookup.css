@@ -419,6 +419,11 @@ footer { margin-top: 2rem; padding: 0.85rem 0 1.75rem; border-top: 1px solid var
   .series-count { text-align: left; }
   .lookup-controls { grid-template-columns: minmax(0, 1fr); }
   th, td { padding-inline: 0.62rem; }
+  .stats-report-results :is(th, td) { padding-inline: 0.32rem; }
+  .stats-report-results .asset-label { gap: 0.3rem; white-space: normal; }
+  .stats-report-results .data-table th:first-child { overflow-wrap: anywhere; }
+  .stats-report-results :is(.asset-hero, .asset-item) { width: 1.4rem; height: 1.4rem; }
+  .stats-segments label span { padding-inline: 0.43rem; }
   .history-panel table { min-width: 32rem; }
   .views a { flex-direction: column; gap: 0.15rem; min-height: 3rem; }
 }

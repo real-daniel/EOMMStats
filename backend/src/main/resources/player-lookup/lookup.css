@@ -17,20 +17,27 @@
 
 * { box-sizing: border-box; }
 body {
-  --city-art: url("https://cdn.akamai.steamstatic.com/apps/deadlock/images/react/cityneversleeps/fairfax_plaza_01.jpg");
   margin: 0;
   min-height: 100vh;
+  isolation: isolate;
   background-color: var(--bg);
-  background-image:
-    linear-gradient(180deg, #1014192b, #15171b36 14rem, var(--bg) 38rem),
-    linear-gradient(90deg, #101419ed, #101419a6 30%, #10141929 73%),
-    var(--city-art);
-  background-repeat: no-repeat;
-  background-position: center top, center top, right -7.25rem;
-  background-size: 100% 100%, 100% 100%, max(100%, 81rem) auto;
   color: var(--text);
   font-size: 0.9375rem;
   line-height: 1.5;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: -6rem 0 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(180deg, #1014192b, #15171b40 35%, #15171bbb),
+    linear-gradient(90deg, #101419ed, #101419a6 30%, #10141929 73%),
+    url("https://cdn.akamai.steamstatic.com/apps/deadlock/images/react/cityneversleeps/fairfax_plaza_01.jpg");
+  background-repeat: no-repeat;
+  background-position: center, center, 58% top;
+  background-size: cover;
 }
 [hidden], .topic-hidden { display: none !important; }
 a { color: var(--accent); text-underline-offset: 0.2em; }
@@ -306,14 +313,7 @@ footer { margin-top: 2rem; padding: 0.85rem 0 1.75rem; border-top: 1px solid var
 
 @media (max-width: 37rem) {
   .shell { width: min(100% - 1.5rem, 75rem); }
-  body {
-    background-image:
-      linear-gradient(180deg, #1014193b, #15171b66 14rem, var(--bg) 28rem),
-      linear-gradient(90deg, #101419df, #10141935),
-      var(--city-art);
-    background-position: center top, center top, 54% -3rem;
-    background-size: 100% 100%, 100% 100%, auto 32rem;
-  }
+  body::before { inset-block-start: -3rem; background-position: center, center, 54% top; }
   .page-heading { min-height: 8.5rem; margin-bottom: 1rem; }
   .report-nav { justify-content: space-between; flex-wrap: wrap; gap: 0; }
   .report-nav a { padding-inline: 0.42rem; font-size: 0.79rem; }
@@ -333,7 +333,7 @@ footer { margin-top: 2rem; padding: 0.85rem 0 1.75rem; border-top: 1px solid var
 }
 
 @media (forced-colors: active) {
-  body { background-image: none; }
+  body::before { content: none; }
 }
 
 @media (max-width: 26rem) {

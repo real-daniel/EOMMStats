@@ -295,5 +295,16 @@
 
     <footer class="small muted">Source <a href="https://api.deadlock-api.com/docs/">Deadlock API</a> · Match histories may have gaps. · <a href="https://www.playdeadlock.com/cityneversleeps/">Background art by Valve</a></footer>
   </main>
+  <dialog id="stats-detail" class="surface stats-detail" aria-labelledby="stats-detail-title">
+    <div class="stats-detail-header">
+      <div>
+        <h2 id="stats-detail-title"></h2>
+        <p id="stats-detail-scope" class="small muted"></p>
+      </div>
+      <form method="dialog"><button type="submit" autofocus>Close</button></form>
+    </div>
+    <p id="stats-detail-status" class="small muted" role="status"></p>
+    <div id="stats-detail-content"></div>
+  </dialog>
 </body>
 </html>

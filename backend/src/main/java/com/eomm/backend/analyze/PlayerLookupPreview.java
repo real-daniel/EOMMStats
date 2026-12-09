@@ -1,5 +1,6 @@
 package com.eomm.backend.analyze;
 
+import com.eomm.backend.provider.DeadlockItemDetails;
 import com.eomm.backend.provider.DeadlockStats;
 import com.fasterxml.jackson.databind.JsonNode;
 
@@ -50,16 +51,21 @@ final class PlayerLookupPreview {
         if ("rolling-benchmarks.json".equals(filename)) {
             return PublishedBenchmark.loadRolling();
         }
-        if ("hero-stats.json".equals(filename) || "item-stats.json".equals(filename) || "hero-catalog.json".equals(filename)) {
+        if ("hero-stats.json".equals(filename) || "item-stats.json".equals(filename)
+                || "hero-catalog.json".equals(filename) || "stats-detail.json".equals(filename)) {
             var headers = Map.of("content-type", "application/json; charset=utf-8", "cache-control", "no-store");
             try {
                 if ("hero-catalog.json".equals(filename)) {
                     return new AnalysisApiHandler.Response(200, headers, DeadlockStats.loadHeroCatalog());
                 }
-                DeadlockStats stats = "hero-stats.json".equals(filename) ? DeadlockStats.HEROES : DeadlockStats.ITEMS;
                 var filters = DeadlockStats.Filters.parse(query.path("window").asText(null),
                         query.path("minRank").asText(null), query.path("maxRank").asText(null),
                         query.path("hero").asText(null));
+                if ("stats-detail.json".equals(filename)) {
+                    return new AnalysisApiHandler.Response(200, headers, DeadlockItemDetails.load(filters,
+                            query.path("kind").asText(null), query.path("id").asText(null)));
+                }
+                DeadlockStats stats = "hero-stats.json".equals(filename) ? DeadlockStats.HEROES : DeadlockStats.ITEMS;
                 return new AnalysisApiHandler.Response(200, headers, stats.load(filters));
             } catch (IOException exception) {
                 return new AnalysisApiHandler.Response(502, headers,

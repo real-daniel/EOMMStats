@@ -21,11 +21,9 @@ const playerMatchTitle = document.querySelector('#player-match-title');
 const playerMatchStatus = document.querySelector('#player-match-status');
 const playerMatchStats = document.querySelector('#player-match-stats');
 const HISTORY_PAGE_SIZE = 50;
-const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
 const signedPercent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const sampleDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-const number = new Intl.NumberFormat();
 const decimals = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const points = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
 const preset = document.querySelector('#sample-preset');
@@ -59,67 +57,12 @@ let inspectedMatchButton;
 const reportLinks = [...document.querySelectorAll('[data-report]')];
 const viewLinks = [...document.querySelectorAll('[data-view]')];
 const statViews = new Map();
-const statsDetail = document.querySelector('#stats-detail');
-const statsDetailTitle = document.querySelector('#stats-detail-title');
-const statsDetailScope = document.querySelector('#stats-detail-scope');
-const statsDetailStatus = document.querySelector('#stats-detail-status');
-const statsDetailContent = document.querySelector('#stats-detail-content');
-let statsDetailRequest;
-const lobbyRanks = ['Initiate', 'Seeker', 'Acolyte', 'Sentinel', 'Mystic', 'Ritualist',
-  'Emissary', 'Oracle', 'Phantom', 'Ascendant', 'Eternus'];
-const assetSource = 'https://assets-bucket.deadlock-api.com/assets-api-res/';
-
 const queueNames = new Map([
   ['1:1', 'Standard'], ['1:4', 'Ranked'], ['4:1', 'Street Brawl'],
   ['1:2', 'Private lobby'], ['1:3', 'Co-op bots'], ['1:7', 'Hero Labs'],
   ['1:8', 'New-player placement'],
 ]);
 const outcomeNames = { WIN: 'Win', LOSS: 'Loss', OTHER: 'Unscored' };
-
-function element(tag, text, className) {
-  const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
-  if (className) node.className = className;
-  return node;
-}
-
-function assetImage(url, type) {
-  if (typeof url !== 'string' || !url.startsWith(assetSource)) return null;
-  const image = element('img', undefined, `asset-image asset-${type}`);
-  image.alt = '';
-  image.width = 32;
-  image.height = 32;
-  image.loading = 'lazy';
-  image.decoding = 'async';
-  image.referrerPolicy = 'no-referrer';
-  image.addEventListener('error', () => image.classList.add('asset-missing'), { once: true });
-  image.src = url;
-  return image;
-}
-
-function assetLabel(label, url, type, category) {
-  const image = assetImage(url, type === 'item' ? 'item-art' : type);
-  if (!image && !category) return label;
-  const content = element('span', undefined, 'asset-label');
-  if (type === 'item') {
-    const frame = element('span', undefined, 'asset-item');
-    if (image) frame.append(image);
-    content.append(frame, element('span', label));
-    if (category) {
-      const categoryName = category.charAt(0).toUpperCase() + category.slice(1);
-      content.dataset.category = category;
-      frame.title = categoryName;
-      content.append(element('span', ', ' + categoryName, 'visually-hidden'));
-    }
-  } else {
-    content.append(image, element('span', label));
-  }
-  return content;
-}
-
-function rankIcon(tier) {
-  return assetSource + 'images/ranks/rank' + String(tier).padStart(2, '0') + '_lg.webp';
-}
 
 function reportedRank(badge) {
   const tier = Math.floor(badge / 10);
@@ -155,15 +98,6 @@ async function loadLookupHeroes() {
 
 function queueName(id) {
   return queueNames.get(id) ?? `Queue ${id}`;
-}
-
-function message(node, text) {
-  node.textContent = text;
-  node.hidden = !text;
-}
-
-function displayRate(value) {
-  return value == null ? '—' : percent.format(value);
 }
 
 function rateBar(value) {
@@ -423,192 +357,6 @@ function showAdditionalAnalyses(analyses) {
   }
 }
 
-function dataTable(title, columns, rows) {
-  const table = element('table', undefined, 'data-table');
-  table.setAttribute('aria-label', title);
-  const header = element('thead');
-  const headerRow = element('tr');
-  for (const column of columns) {
-    const cell = element('th', column);
-    cell.scope = 'col';
-    headerRow.append(cell);
-  }
-  header.append(headerRow);
-  const body = element('tbody');
-  for (const [label, ...values] of rows) {
-    const row = element('tr');
-    const labelCell = element('th');
-    if (label instanceof Node) labelCell.append(label);
-    else labelCell.textContent = label;
-    labelCell.scope = 'row';
-    row.append(labelCell);
-    for (const value of values) {
-      const cell = element('td');
-      if (value instanceof Node) cell.append(value);
-      else cell.textContent = value;
-      row.append(cell);
-    }
-    body.append(row);
-  }
-  table.append(header, body);
-  const wrap = element('div', undefined, 'table-wrap');
-  wrap.append(table);
-  return wrap;
-}
-
-function purchaseTime(seconds) {
-  const rounded = Math.round(seconds);
-  return Math.floor(rounded / 60) + ':' + String(rounded % 60).padStart(2, '0');
-}
-
-function detailTable(title, columns, rows, empty = 'Too few observations in this sample.') {
-  if (!rows.length) return element('p', empty, 'small muted');
-  const table = dataTable(title, columns, rows);
-  table.tabIndex = 0;
-  table.setAttribute('role', 'region');
-  table.setAttribute('aria-label', title);
-  return table;
-}
-
-function rankedPurchaseCells(result) {
-  return [displayRate(result.wins / result.matches), number.format(result.matches),
-    purchaseTime(result.buyTime), result.netWorth == null ? '—' : roundedNumber(result.netWorth)];
-}
-
-function itemLabel(item) {
-  return assetLabel(item.name, item.icon, 'item', item.category);
-}
-
-function buildDetailPanel(title) {
-  const panel = element('section', undefined, 'stats-detail-panel');
-  panel.append(element('h3', title));
-  return panel;
-}
-
-function renderHeroDetail(detail) {
-  const sample = element('p', `${number.format(detail.appearances)} scored hero appearances with purchase records.`, 'small muted');
-  const opening = element('div', undefined, 'stats-detail-grid spaced');
-  const lane = buildDetailPanel('Laning purchases');
-  const limit = element('select');
-  for (const value of Object.keys(detail.lanes)) limit.add(new Option(`${number.format(value)} souls`, value));
-  limit.value = '6000';
-  const label = element('label', 'Net worth below');
-  label.append(limit);
-  const laneTable = element('div');
-  const columns = ['Item', 'Win rate', 'Matches', 'Avg. time', 'Avg. net worth'];
-  function refreshLane() {
-    laneTable.replaceChildren(detailTable('Laning purchases', columns, detail.lanes[limit.value].map(row =>
-      [itemLabel(row.item), ...rankedPurchaseCells(row.result)])));
-  }
-  limit.addEventListener('change', refreshLane);
-  refreshLane();
-  lane.append(label, laneTable);
-
-  const first = buildDetailPanel('First Tier 4 purchase');
-  first.append(element('p', 'The first Tier 4 purchase in each match. Tier 4 items start at 6,400 souls.', 'small muted'),
-    detailTable('First Tier 4 purchase', columns, detail.firstTierFour.map(row =>
-      [itemLabel(row.item), ...rankedPurchaseCells(row.result)])));
-  opening.append(lane, first);
-
-  const spikes = element('section', undefined, 'stats-detail-section');
-  spikes.append(element('h3', '4,800-soul category spikes'),
-    element('p', 'Items held the first time each category reached the investment breakpoint.', 'small muted'));
-  const investment = element('select');
-  investment.add(new Option('Exactly 4,800 souls', 'exact'));
-  investment.add(new Option('4,800 souls or more', 'crossing'));
-  const investmentLabel = element('label', 'Category investment ', 'small');
-  investmentLabel.append(investment);
-  const spikeTables = element('div', undefined, 'spaced');
-  function refreshSpikes() {
-    const selected = investment.value === 'exact' ? detail.exactSpikes : detail.spikes;
-    spikeTables.replaceChildren(...['weapon', 'vitality', 'spirit'].map(category => {
-      const title = category[0].toUpperCase() + category.slice(1);
-      const panel = buildDetailPanel(title);
-      const rows = selected[category].map(row => {
-        const items = element('div', undefined, 'stats-detail-items');
-        items.append(...row.items.map(itemLabel));
-        return [items, number.format(row.investment), ...rankedPurchaseCells(row.result)];
-      });
-      panel.append(detailTable(title + ' investment spike', ['Items held', 'Investment', ...columns.slice(1)], rows));
-      return panel;
-    }));
-  }
-  investment.addEventListener('change', refreshSpikes);
-  refreshSpikes();
-  spikes.append(investmentLabel, spikeTables);
-
-  const method = element('details', undefined, 'method');
-  method.append(element('summary', 'How the rankings work'),
-    element('p', `Samples up to ${detail.sampleLimit} recent matches across three parts of the selected time window. `
-      + `Rows require ${detail.minimumMatches} matches and are ordered by the lower bound of the observed win rate. `
-      + 'Purchase net worth comes from the provider’s recorded snapshots. Investment uses current shop values '
-      + 'and removes sold items, including components replaced by upgrades. Match outcomes can reflect factors other than purchases.'));
-  statsDetailContent.append(sample, opening, spikes, method);
-}
-
-function renderItemDetail(detail) {
-  const item = detail.item;
-  const overview = detail.overview;
-  const measures = [['Cost', `${number.format(item.cost)} souls`], ['Tier', number.format(item.tier)]];
-  if (overview) {
-    measures.push(['Buyer matches', number.format(overview.matches)], ['Win rate', displayRate(overview.winRate)],
-      ['Purchase rate', displayRate(overview.purchaseRate)],
-      ['Avg. buy time', overview.buyTime == null ? '—' : purchaseTime(overview.buyTime)],
-      ['Sell rate', displayRate(overview.sellRate)]);
-  }
-  const summary = element('dl', undefined, 'stats-detail-kpis');
-  for (const [label, value] of measures) {
-    const metric = element('div');
-    metric.append(element('dt', label, 'small muted'), element('dd', value));
-    summary.append(metric);
-  }
-
-  const groups = element('div', undefined, 'stats-detail-grid spaced');
-  const byHero = buildDetailPanel('Buyers by hero');
-  byHero.append(element('p', 'Most frequent buyers across heroes in the selected time and rank window.', 'small muted'),
-    detailTable('Buyers by hero', ['Hero', 'Win rate', 'Buyer matches'], detail.byHero.map(hero => [
-      assetLabel(hero.name, hero.icon, 'hero'), displayRate(hero.winRate), number.format(hero.matches),
-    ])));
-  const timing = buildDetailPanel('Net worth at purchase');
-  timing.append(element('p', 'Player net worth when the item was bought. Uses the selected hero filter.', 'small muted'),
-    detailTable('Net worth at purchase', ['Net worth (souls)', 'Win rate', 'Buyer matches', 'Avg. time'], detail.netWorth.map(row => [
-      `${number.format(row.from)}–${number.format(row.from + 4999)}`,
-      displayRate(row.wins + row.losses ? row.wins / (row.wins + row.losses) : null),
-      number.format(row.matches), purchaseTime(row.buyTime),
-    ])));
-  groups.append(byHero, timing);
-  statsDetailContent.append(summary, groups);
-}
-
-async function openStatsDetail(kind, row, applied, scope) {
-  statsDetailRequest?.abort();
-  const request = new AbortController();
-  statsDetailRequest = request;
-  const params = new URLSearchParams(applied);
-  params.set('kind', kind);
-  params.set('id', row.id);
-  statsDetailTitle.replaceChildren(assetLabel(row.name, row.icon, kind, row.category));
-  statsDetailScope.textContent = scope;
-  statsDetailContent.replaceChildren();
-  message(statsDetailStatus, 'Loading detailed stats…');
-  if (!statsDetail.open) statsDetail.showModal();
-  try {
-    const response = await fetch('stats-detail.json?' + params, { signal: request.signal });
-    const detail = await response.json();
-    if (request.signal.aborted) return;
-    if (!response.ok) throw new Error(detail.error ?? 'Detailed stats are temporarily unavailable.');
-    if (kind === 'hero') renderHeroDetail(detail);
-    else renderItemDetail(detail);
-    message(statsDetailStatus, '');
-  } catch (error) {
-    if (!request.signal.aborted) {
-      message(statsDetailStatus, error instanceof SyntaxError ? 'Detailed stats are temporarily unavailable.' : error.message);
-    }
-  }
-}
-
-statsDetail.addEventListener('close', () => statsDetailRequest?.abort());
-
 function bindRankRange(scope) {
   const slider = scope.querySelector('.rank-slider');
   const minimum = scope.elements.namedItem('minRank');
@@ -680,6 +428,17 @@ function createStatsView(view, columnGroups) {
   const title = panel.querySelector('h1').textContent;
   const scope = panel.querySelector('.stats-sample');
   scope.prepend(document.querySelector('#stats-sample-fields').content.cloneNode(true));
+  const initial = new URLSearchParams(location.search);
+  const windowField = scope.elements.namedItem('window');
+  if ([...windowField.options].some(option => option.value === initial.get('window'))) {
+    windowField.value = initial.get('window');
+  }
+  const low = Number(initial.get('minRank')) || 1;
+  const high = Number(initial.get('maxRank')) || lobbyRanks.length;
+  if (Number.isInteger(low) && Number.isInteger(high) && low >= 1 && high <= lobbyRanks.length && low <= high) {
+    scope.elements.namedItem('minRank').value = low;
+    scope.elements.namedItem('maxRank').value = high;
+  }
   const omitFullRankRange = bindRankRange(scope);
   const hero = scope.elements.namedItem('hero');
   const heroPickerIcon = scope.querySelector('.hero-picker-icon');
@@ -692,8 +451,10 @@ function createStatsView(view, columnGroups) {
   let output = panel.querySelector('.stats-results');
   const windowLabel = panel.querySelector('.stats-window');
   const names = new Intl.Collator(undefined, { sensitivity: 'base' });
-  let applied = new URLSearchParams({ window: '7d' });
-  let appliedScope = '';
+  let applied = new URLSearchParams({ window: windowField.value });
+  if (low > 1 && low <= high && high <= lobbyRanks.length) applied.set('minRank', low);
+  if (high < lobbyRanks.length && high >= low && low >= 1) applied.set('maxRank', high);
+  if (hero && /^[1-9][0-9]{0,2}$/.test(initial.get('hero') ?? '')) applied.set('hero', initial.get('hero'));
   let data;
   let heroOptions = [];
   let request;
@@ -733,15 +494,7 @@ function createStatsView(view, columnGroups) {
     const type = view === 'hero-stats' ? 'hero' : 'item';
     const table = dataTable(title, columns.map(([, label]) => label), rows.map(row =>
       columns.map(([key, , format]) => {
-        if (key === 'name') {
-          if (row.id == null) return assetLabel(row.name, row.icon, type, row.category);
-          const control = element('button', undefined, 'stats-entry');
-          control.type = 'button';
-          control.setAttribute('aria-label', `View ${row.name} details`);
-          control.append(assetLabel(row.name, row.icon, type, row.category));
-          control.addEventListener('click', () => openStatsDetail(type, row, applied, appliedScope));
-          return control;
-        }
+        if (key === 'name') return statsEntry(type, row, applied);
         return row[key] == null || row[key] === '' ? '—' : format(row[key]);
       })));
     table.tabIndex = 0;
@@ -788,7 +541,7 @@ function createStatsView(view, columnGroups) {
       const range = date.formatRange(new Date(snapshot.from), new Date(snapshot.through));
       if (!Array.isArray(snapshot.rows)) throw new Error('Invalid stats response');
       if (hero) {
-        const selection = hero.value;
+        const selection = applied.get('hero') ?? '';
         heroOptions = snapshot.heroes;
         hero.replaceChildren(new Option('All heroes', ''), ...heroOptions.map(entry =>
           new Option(entry.name, String(entry.id))));
@@ -796,16 +549,10 @@ function createStatsView(view, columnGroups) {
         updateHeroPicker();
       }
       data = snapshot;
-      const minimum = applied.get('minRank');
-      const maximum = applied.get('maxRank');
-      const low = lobbyRanks[minimum - 1];
-      const high = lobbyRanks[maximum - 1];
-      const rankLabel = low === high ? (low ?? 'All ranks')
-        : low && high ? `${low}–${high}` : low ? `${low} and above` : `Up to ${high}`;
       const sample = `${number.format(data.appearances)} player appearances`;
       const selectedHero = snapshot.heroes.find(entry => String(entry.id) === applied.get('hero'));
-      appliedScope = [snapshot.patch, range, rankLabel, selectedHero?.name].filter(Boolean).join(' · ');
-      message(windowLabel, [appliedScope, sample].join(' · '));
+      message(windowLabel, [snapshot.patch, range, rankRangeLabel(applied), selectedHero?.name, sample]
+        .filter(Boolean).join(' · '));
       render();
     } catch (error) {
       if (!current.signal.aborted) {
@@ -1215,7 +962,6 @@ const heroColumns = [
   ['matches', 'Picks', value => number.format(value)],
   ['winRate', 'Win rate', value => percent.format(value)],
 ];
-const roundedNumber = value => number.format(Math.round(value));
 statViews.set('hero-stats', createStatsView('hero-stats', {
   overview: [...heroColumns,
     ['pickShare', 'Pick share', value => percent.format(value)],

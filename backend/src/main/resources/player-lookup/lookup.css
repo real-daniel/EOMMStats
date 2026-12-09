@@ -311,54 +311,80 @@ tbody tr:hover { background: var(--raised); }
 .stats-sort span { color: var(--accent); }
 .stats-method { margin-top: 0.85rem; }
 .stats-entry {
-  min-height: 0;
-  padding: 0;
-  background: transparent;
+  display: inline-block;
   color: inherit;
-  text-align: left;
+  text-decoration: none;
 }
-.stats-entry::after { content: "›"; margin-left: 0.4rem; color: var(--accent); }
-.stats-entry:hover { background: transparent; color: var(--accent); text-decoration: underline; text-underline-offset: 0.2em; }
-.stats-detail {
-  width: min(calc(100% - 1.5rem), 67rem);
-  max-height: calc(100% - 2rem);
-  overscroll-behavior: contain;
-  padding: 0;
-  color: var(--text);
-  box-shadow: 0 1.2rem 4rem #000a;
+.stats-entry .asset-label > span:not(.asset-item):not(.visually-hidden) {
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 0.2em;
 }
-.stats-detail::backdrop { background: #101419d9; }
-.stats-detail-header {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+.stats-entry:hover, .stats-entry:focus-visible { color: var(--accent); }
+.stats-entry:hover .asset-label > span:not(.asset-item):not(.visually-hidden) { text-decoration-color: currentColor; }
+
+.stats-page { padding-top: clamp(1.3rem, 3vw, 2.5rem); }
+.stats-back { display: inline-block; margin-bottom: 0.85rem; }
+.stats-profile {
+  display: grid;
+  justify-items: center;
+  gap: 0.7rem;
+  padding: clamp(1.25rem, 4vw, 2.2rem) 1rem;
+  border-top: 2px solid var(--accent);
+  text-align: center;
+}
+.stats-profile h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.15; }
+.stats-profile .asset-label { gap: 0.75rem; justify-content: center; white-space: normal; }
+.stats-profile .asset-hero, .stats-profile .asset-item { width: 3.3rem; height: 3.3rem; }
+.stats-scope { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem 1.2rem; }
+.stats-loading, #stats-detail-retry { margin-top: 1rem; }
+.stats-loading { padding: 1rem; text-align: center; }
+#stats-detail-content { display: grid; gap: 1rem; margin-top: 1rem; }
+#stats-detail-content > .stats-method { margin-top: 0; }
+.stats-report { min-width: 0; }
+.stats-report-head, .stats-spike-controls {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: start;
-  gap: 0.75rem;
-  padding: 0.9rem 1.1rem;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  flex-wrap: wrap;
+  gap: 0.55rem 1rem;
+  padding: 0.85rem 1rem;
 }
-.stats-detail-header > div { min-width: 0; }
-.stats-detail-header h2 .asset-label { white-space: normal; overflow-wrap: anywhere; }
-.stats-detail-header form { flex: none; }
-.stats-detail-header p { margin-top: 0.25rem; }
-#stats-detail-status:not([hidden]) { padding: 0.9rem 1.1rem; }
-#stats-detail-content:not(:empty) { padding: 1rem 1.1rem; }
-.stats-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; }
-.stats-detail-kpis { display: flex; flex-wrap: wrap; gap: 0.65rem; }
-.stats-detail-kpis > div { flex: 1 1 6.5rem; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: 4px; }
-.stats-detail-kpis dd { font-weight: 700; }
-.stats-detail-panel { min-width: 0; border: 1px solid var(--border); border-radius: 4px; }
-.stats-detail-panel > h3, .stats-detail-panel > p, .stats-detail-panel > label { display: block; padding: 0.55rem 0.75rem; }
-.stats-detail-panel > label select { margin-left: 0.35rem; }
-.stats-detail-section { margin-top: 1.05rem; }
-.stats-detail-section > h3, .stats-detail-section > p { margin-bottom: 0.5rem; }
-.stats-detail-section .stats-detail-panel + .stats-detail-panel { margin-top: 0.65rem; }
-.stats-detail-items { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; }
-.stats-detail-items .asset-label { gap: 0.3rem; }
-.stats-detail-items .asset-item { width: 1.4rem; height: 1.4rem; }
+.stats-report-head h2 { margin-right: auto; }
+.stats-lane-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; }
+.stats-spike-controls { padding-top: 0; }
+.stats-segments {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: 0.15rem;
+  padding: 0.2rem;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--bg);
+}
+.stats-segments label { cursor: pointer; position: relative; }
+.stats-segments label span {
+  display: block;
+  border-radius: 0.25rem;
+  padding: 0.3rem 0.6rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.stats-segments label:hover span { color: var(--text); }
+.stats-segments input:checked + span { background: var(--raised); color: var(--accent); }
+.stats-segments input:focus-visible + span { outline: 2px solid var(--accent); }
+.stats-report-results > .table-wrap { border-top: 1px solid var(--border); }
+.stats-report-results td { font-variant-numeric: tabular-nums; }
+.stats-empty { padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
+.stats-build { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.75rem; }
+.stats-build .asset-label { gap: 0.25rem; }
+.stats-build .asset-item { width: 1.45rem; height: 1.45rem; }
+.stats-item-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+.stats-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); margin: 0; }
+.stats-kpis > div { padding: 0.85rem 1rem; text-align: center; }
+.stats-kpis dd { font-size: 1.25rem; font-weight: 700; }
 .outcome-win { color: var(--positive); font-weight: 650; }
 .outcome-loss { color: var(--error); font-weight: 650; }
 .outcome-other { color: var(--muted); }
@@ -366,7 +392,7 @@ footer { margin-top: 2rem; padding: 0.85rem 0 1.75rem; border-top: 1px solid var
 
 @media (max-width: 52rem) {
   .report-grid { grid-template-columns: 1fr; }
-  .stats-detail-grid { grid-template-columns: 1fr; }
+  .stats-item-grid { grid-template-columns: 1fr; }
   .archive-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .report-toolbar { flex-direction: column; gap: 0; }
   .sample-controls { border-top: 1px solid var(--border); }

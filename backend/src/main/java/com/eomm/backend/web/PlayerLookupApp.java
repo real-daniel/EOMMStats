@@ -52,8 +52,10 @@ public final class PlayerLookupApp {
             }
             switch (path) {
                 case "/", "/index.html" -> serve(exchange, "index.html", "text/html; charset=utf-8");
+                case "/stats.html" -> serve(exchange, "stats.html", "text/html; charset=utf-8");
                 case "/lookup.css" -> serve(exchange, "lookup.css", "text/css; charset=utf-8");
                 case "/lookup.js" -> serve(exchange, "lookup.js", "text/javascript; charset=utf-8");
+                case "/stats-ui.js", "/stats-page.js" -> serve(exchange, path.substring(1), "text/javascript; charset=utf-8");
                 case "/benchmark.json", "/rolling-benchmarks.json" -> serveBenchmark(exchange, benchmarkFile);
                 case "/hero-stats.json", "/item-stats.json", "/hero-catalog.json", "/stats-detail.json" -> serveStats(exchange, path);
                 default -> error(exchange, 404, "Page not found");

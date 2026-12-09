@@ -2,7 +2,6 @@ package com.eomm.backend.provider;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
 
 import java.io.IOException;
 import java.time.DateTimeException;
@@ -19,14 +18,15 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import static com.eomm.backend.provider.DeadlockStats.*;
 
 /** Builds item reports and reconstructs shop paths from a bounded sample of ranked matches. */
 public final class DeadlockItemDetails {
     private static final JsonMapper JSON = new JsonMapper();
-    private static final int SAMPLE_SLICES = 3;
-    private static final int MATCHES_PER_SLICE = 80;
+    private static final int SAMPLE_SLICES = 4;
+    private static final int MATCHES_PER_SLICE = 400;
     private static final int MIN_BUYS = 5;
     private static final int MIN_HERO_BUYS = 20;
     private static final int INVESTMENT_SPIKE = 4800;
@@ -82,28 +82,28 @@ public final class DeadlockItemDetails {
         if (cached != null && !cached.isCompletedExceptionally()) {
             return cached;
         }
-        var requests = new ArrayList<CompletableFuture<ArrayNode>>();
+        var shop = new HashMap<Long, ShopItem>();
+        catalog.values().forEach(item -> {
+            var asset = shopItem(item);
+            if (asset.cost() > 0 && CATEGORIES.contains(asset.category())) {
+                shop.put(asset.id(), asset);
+            }
+        });
+        var sample = new HeroSample(id, shop);
+        var requests = new ArrayList<CompletableFuture<Void>>();
         long length = window.through().getEpochSecond() - window.from().getEpochSecond();
         for (int slice = 0; slice < SAMPLE_SLICES && length > 0; slice++) {
             Instant start = window.from().plusSeconds(length * slice / SAMPLE_SLICES);
             Instant end = window.from().plusSeconds(length * (slice + 1) / SAMPLE_SLICES);
             if (start.isBefore(end)) {
-                requests.add(request("v1/matches/metadata" + filters.query(start, end)
+                requests.add(streamMatches("v1/matches/metadata" + filters.query(start, end)
                         + "&hero_ids=" + id + "&include_info=true&include_player_info=false&include_player_items=true"
-                        + "&order_by=start_time&order_direction=desc&limit=" + MATCHES_PER_SLICE));
+                        + "&order_by=start_time&order_direction=desc&limit=" + MATCHES_PER_SLICE, sample::accept));
             }
         }
-        var future = CompletableFuture.allOf(requests.toArray(CompletableFuture[]::new)).thenApply(ignored -> {
-            var sample = requests.stream().flatMap(response -> response.join().valueStream()).toList();
-            var shop = new HashMap<Long, ShopItem>();
-            catalog.values().forEach(item -> {
-                var asset = shopItem(item);
-                if (asset.cost() > 0 && CATEGORIES.contains(asset.category())) {
-                    shop.put(asset.id(), asset);
-                }
-            });
-            return summarize(sample, id, hero.path("name").asText(), heroIcon(hero), window, shop);
-        });
+        var future = CompletableFuture.allOf(requests.toArray(CompletableFuture[]::new))
+                .orTimeout(11, TimeUnit.SECONDS)
+                .thenApply(ignored -> sample.report(hero.path("name").asText(), heroIcon(hero), window));
         BUILD_CACHE.put(key, future);
         if (BUILD_CACHE.size() > 24) {
             BUILD_CACHE.pollFirstEntry();
@@ -113,18 +113,34 @@ public final class DeadlockItemDetails {
 
     static HeroDetail summarize(List<JsonNode> matches, long hero, String name, String icon,
                                 Window window, Map<Long, ShopItem> shop) {
-        var first = new HashMap<ShopItem, Totals>();
-        var lanes = new LinkedHashMap<Integer, Map<ShopItem, Totals>>();
-        LANE_LIMITS.forEach(limit -> lanes.put(limit, new HashMap<>()));
-        var spikes = new LinkedHashMap<String, Map<List<ShopItem>, Totals>>();
-        CATEGORIES.forEach(category -> spikes.put(category, new HashMap<>()));
-        var seen = new HashSet<Long>();
-        int appearances = 0;
-        for (JsonNode match : matches) {
+        var sample = new HeroSample(hero, shop);
+        matches.forEach(sample::accept);
+        return sample.report(name, icon, window);
+    }
+
+    private static final class HeroSample {
+        private final long hero;
+        private final Map<Long, ShopItem> shop;
+        private final Map<ShopItem, Totals> first = new HashMap<>();
+        private final Map<Integer, Map<ShopItem, Totals>> lanes = new LinkedHashMap<>();
+        private final Map<String, Map<List<ShopItem>, Totals>> spikes = new LinkedHashMap<>();
+        private final Set<Long> seen = new HashSet<>();
+        private int appearances;
+
+        HeroSample(long hero, Map<Long, ShopItem> shop) {
+            this.hero = hero;
+            this.shop = shop;
+            LANE_LIMITS.forEach(limit -> lanes.put(limit, new HashMap<>()));
+            CATEGORIES.forEach(category -> spikes.put(category, new HashMap<>()));
+        }
+
+        synchronized void accept(JsonNode match) {
+            if (!seen.add(match.path("match_id").asLong())) {
+                return;
+            }
             String winner = match.path("winning_team").asText();
-            if (!team(winner) || match.path("not_scored").asBoolean()
-                    || !seen.add(match.path("match_id").asLong())) {
-                continue;
+            if (!team(winner) || match.path("not_scored").asBoolean()) {
+                return;
             }
             for (JsonNode player : match.path("players")) {
                 String side = player.path("team").asText();
@@ -151,16 +167,27 @@ public final class DeadlockItemDetails {
                 summarizeSpikes(buys, won, spikes);
             }
         }
-        var laneRows = new LinkedHashMap<Integer, List<BuyRow>>();
-        lanes.forEach((limit, items) -> laneRows.put(limit, topBuys(items)));
-        var spikeRows = new LinkedHashMap<String, List<SpikeRow>>();
-        var exactSpikes = new LinkedHashMap<String, List<SpikeRow>>();
-        spikes.forEach((category, items) -> {
-            spikeRows.put(category, topSpikes(items, false));
-            exactSpikes.put(category, topSpikes(items, true));
-        });
-        return new HeroDetail(name, icon, window.from().toString(), window.through().toString(), window.patch(),
-                appearances, SAMPLE_SLICES * MATCHES_PER_SLICE, MIN_BUYS, topBuys(first), laneRows, spikeRows, exactSpikes);
+
+        HeroDetail report(String name, String icon, Window window) {
+            var laneRows = new LinkedHashMap<Integer, List<BuyRow>>();
+            lanes.forEach((limit, items) -> laneRows.put(limit, topBuys(items)));
+            var spikeRows = new LinkedHashMap<String, List<SpikeRow>>();
+            var exactSpikes = new LinkedHashMap<String, List<SpikeRow>>();
+            var spikeMatches = new LinkedHashMap<String, Integer>();
+            var exactMatches = new LinkedHashMap<String, Integer>();
+            spikes.forEach((category, items) -> {
+                spikeRows.put(category, topSpikes(items, false));
+                exactSpikes.put(category, topSpikes(items, true));
+                spikeMatches.put(category, items.values().stream().mapToInt(totals -> totals.matches).sum());
+                exactMatches.put(category, items.entrySet().stream()
+                        .filter(entry -> investment(entry.getKey()) == INVESTMENT_SPIKE)
+                        .mapToInt(entry -> entry.getValue().matches).sum());
+            });
+            int firstMatches = first.values().stream().mapToInt(totals -> totals.matches).sum();
+            return new HeroDetail(name, icon, window.from().toString(), window.through().toString(), window.patch(),
+                    appearances, seen.size(), SAMPLE_SLICES * MATCHES_PER_SLICE, MIN_BUYS, firstMatches,
+                    topBuys(first), laneRows, spikeRows, exactSpikes, spikeMatches, exactMatches);
+        }
     }
 
     private static List<Purchase> purchases(JsonNode items, Map<Long, ShopItem> shop) {
@@ -203,12 +230,16 @@ public final class DeadlockItemDetails {
                 }
                 var inventory = held.stream().map(Purchase::item).filter(item -> category.equals(item.category()))
                         .sorted(Comparator.comparingLong(ShopItem::id)).toList();
-                if (inventory.stream().mapToInt(ShopItem::cost).sum() >= INVESTMENT_SPIKE) {
+                if (investment(inventory) >= INVESTMENT_SPIKE) {
                     reached.add(category);
                     add(spikes.get(category), inventory, buy, won);
                 }
             }
         });
+    }
+
+    private static int investment(List<ShopItem> items) {
+        return items.stream().mapToInt(ShopItem::cost).sum();
     }
 
     private static boolean team(String team) {
@@ -228,7 +259,7 @@ public final class DeadlockItemDetails {
         return combos.entrySet().stream()
                 .filter(entry -> entry.getValue().matches >= MIN_BUYS)
                 .sorted(byResult())
-                .map(entry -> new SpikeRow(entry.getKey(), entry.getKey().stream().mapToInt(ShopItem::cost).sum(),
+                .map(entry -> new SpikeRow(entry.getKey(), investment(entry.getKey()),
                         entry.getValue().result()))
                 .filter(row -> !exact || row.investment() == INVESTMENT_SPIKE)
                 .limit(8)
@@ -249,8 +280,10 @@ public final class DeadlockItemDetails {
                                          Map<Long, JsonNode> heroes, Map<Long, JsonNode> items)
             throws InterruptedException, ExecutionException {
         var asset = shopItem(item);
+        var hero = filters.hero() == null ? null : heroes.get(filters.hero().longValue());
+        String heroName = hero == null ? null : hero.path("name").asText();
         if (!window.from().isBefore(window.through())) {
-            return new ItemDetail(asset, null, List.of(), List.of());
+            return new ItemDetail(asset, heroName, null, List.of(), List.of());
         }
         String query = filters.query(window.from(), window.through());
         String inclusion = "&include_item_ids=" + asset.id();
@@ -269,7 +302,7 @@ public final class DeadlockItemDetails {
                 .map(row -> new NetWorthBand(row.path("bucket").asInt(), row.path("matches").asLong(),
                         row.path("wins").asLong(), row.path("losses").asLong(), row.path("avg_buy_time_s").asDouble()))
                 .toList();
-        return new ItemDetail(asset, overview, byHero, bands);
+        return new ItemDetail(asset, heroName, overview, byHero, bands);
     }
 
     private static ShopItem shopItem(JsonNode asset) {
@@ -314,9 +347,11 @@ public final class DeadlockItemDetails {
     record BuyRow(ShopItem item, Result result) {}
     record SpikeRow(List<ShopItem> items, int investment, Result result) {}
     record HeroDetail(String name, String icon, String from, String through, String patch, int appearances,
-                      int sampleLimit, int minimumMatches, List<BuyRow> firstTierFour,
+                      int matchesScanned, int sampleLimit, int minimumMatches, int firstMatches,
+                      List<BuyRow> firstTierFour,
                       Map<Integer, List<BuyRow>> lanes, Map<String, List<SpikeRow>> spikes,
-                      Map<String, List<SpikeRow>> exactSpikes) {}
+                      Map<String, List<SpikeRow>> exactSpikes, Map<String, Integer> spikeMatches,
+                      Map<String, Integer> exactMatches) {}
     record NetWorthBand(int from, long matches, long wins, long losses, double buyTime) {}
-    record ItemDetail(ShopItem item, Item overview, List<Hero> byHero, List<NetWorthBand> netWorth) {}
+    record ItemDetail(ShopItem item, String selectedHero, Item overview, List<Hero> byHero, List<NetWorthBand> netWorth) {}
 }

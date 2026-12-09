@@ -1,5 +1,6 @@
 package com.eomm.backend.provider;
 
+import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -23,6 +24,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.zip.GZIPInputStream;
 
 /** Recent ranked analytics and display metadata from Deadlock API. */
 public enum DeadlockStats {
@@ -234,6 +237,33 @@ public enum DeadlockStats {
                     }
                     return ProviderJson.array(ProviderJson.parse(response.body()), path);
                 });
+    }
+
+    static CompletableFuture<Void> streamMatches(String path, Consumer<JsonNode> accept) {
+        var request = HttpRequest.newBuilder(URI.create(API + path)).timeout(Duration.ofSeconds(5))
+                .header("Accept-Encoding", "gzip").GET().build();
+        return HTTP.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream()).thenAcceptAsync(response -> {
+            try (var body = response.body()) {
+                if (response.statusCode() != 200) {
+                    throw new IOException("Deadlock API returned HTTP " + response.statusCode());
+                }
+                boolean compressed = "gzip".equalsIgnoreCase(response.headers().firstValue("Content-Encoding").orElse(""));
+                try (var decoded = compressed ? new GZIPInputStream(body) : body;
+                     var parser = JSON.createParser(decoded)) {
+                    if (parser.nextToken() != JsonToken.START_ARRAY) {
+                        throw new IOException("Expected a match array from Deadlock API");
+                    }
+                    while (parser.nextToken() == JsonToken.START_OBJECT) {
+                        accept.accept(JSON.readTree(parser));
+                    }
+                    if (parser.currentToken() != JsonToken.END_ARRAY) {
+                        throw new IOException("Incomplete match array from Deadlock API");
+                    }
+                }
+            } catch (IOException exception) {
+                throw new CompletionException(exception);
+            }
+        });
     }
 
     private static long count(JsonNode row, String field) {

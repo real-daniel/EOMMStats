@@ -15,7 +15,10 @@ import java.util.Map;
 final class PlayerLookupPreview {
     private static final Map<String, String> CONTENT_TYPES = Map.of(
             "index.html", "text/html; charset=utf-8",
+            "stats.html", "text/html; charset=utf-8",
             "lookup.css", "text/css; charset=utf-8",
+            "stats-ui.js", "text/javascript; charset=utf-8",
+            "stats-page.js", "text/javascript; charset=utf-8",
             "lookup.js", "text/javascript; charset=utf-8");
     private static final String CSP =
             "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self' "

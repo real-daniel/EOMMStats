@@ -31,6 +31,10 @@ class DeadlockItemDetailsTest {
         var report = DeadlockItemDetails.summarize(sample, 1, "Hero", null, window, shop);
 
         assertEquals(6, report.appearances());
+        assertEquals(6, report.matchesScanned());
+        assertEquals(6, report.firstMatches());
+        assertEquals(6, report.spikeMatches().get("vitality"));
+        assertEquals(0, report.exactMatches().get("vitality"));
         assertEquals(1, report.firstTierFour().size());
         assertEquals(5, report.firstTierFour().getFirst().item().id());
         assertEquals(4, report.firstTierFour().getFirst().result().wins());

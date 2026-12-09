@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#15171b">
   <title>EOMMStats · Deadlock</title>
   <link rel="stylesheet" href="lookup.css">
+  <script src="stats-ui.js" defer></script>
   <script src="lookup.js" defer></script>
 </head>
 <body>
@@ -83,7 +84,7 @@
       </div>
       <details class="method stats-method">
         <summary>How hero stats are calculated</summary>
-        <p>Lobby rank filters use the average badge of both teams. Pick share is the hero’s share of all observed player slots in the selected sample. Win rate uses scored appearances. Combat, economy, and objective totals are averaged per appearance. Accuracy is the share of recorded shots that hit. Source <a href="https://api.deadlock-api.com/docs">Deadlock API</a>.</p>
+        <p>Lobby rank uses the average badge of both teams. Pick share uses all observed player slots. Win rate uses scored appearances.</p>
       </details>
     </section>
 
@@ -124,7 +125,7 @@
       </div>
       <details class="method stats-method">
         <summary>How item stats are calculated</summary>
-        <p>Lobby rank filters use the average badge of both teams. Purchase rate is the share of player appearances in the selected sample that included the item. With a hero selected, the denominator is that hero’s appearances. Items need at least 20 buyer matches to appear. Win rate uses scored buyer matches. Buy time is measured from match start. Sell rate is the share of buyer matches in which the item was sold. Purchase timing, hero choice, and match state can affect observed win rates. Tier and cost reflect the current catalog. Source <a href="https://api.deadlock-api.com/docs">Deadlock API</a>.</p>
+        <p>Purchase rate uses all appearances for the selected hero or heroes. Items appear after 20 buyer matches. Tier and cost follow the current shop.</p>
       </details>
     </section>
 
@@ -295,16 +296,5 @@
 
     <footer class="small muted">Source <a href="https://api.deadlock-api.com/docs/">Deadlock API</a> · Match histories may have gaps. · <a href="https://www.playdeadlock.com/cityneversleeps/">Background art by Valve</a></footer>
   </main>
-  <dialog id="stats-detail" class="surface stats-detail" aria-labelledby="stats-detail-title">
-    <div class="stats-detail-header">
-      <div>
-        <h2 id="stats-detail-title"></h2>
-        <p id="stats-detail-scope" class="small muted"></p>
-      </div>
-      <form method="dialog"><button type="submit" autofocus>Close</button></form>
-    </div>
-    <p id="stats-detail-status" class="small muted" role="status"></p>
-    <div id="stats-detail-content"></div>
-  </dialog>
 </body>
 </html>

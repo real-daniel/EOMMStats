@@ -108,7 +108,8 @@ public final class AnalysisApiHandler implements RequestStreamHandler {
             if ("GET".equals(method) && "/preview/archive-analysis.json".equals(path)) {
                 return ArchivePreview.query(event.path("queryStringParameters"));
             }
-            return "GET".equals(method) ? preview.serve(path) : error(404, "Page not found");
+            return "GET".equals(method) ? preview.serve(path, event.path("queryStringParameters"))
+                    : error(404, "Page not found");
         }
         if (!"POST".equals(method)) {
             return new Response(405, Map.of("content-type", "application/json", "cache-control", "no-store", "allow", "POST"),

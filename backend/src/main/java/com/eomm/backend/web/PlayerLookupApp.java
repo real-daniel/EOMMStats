@@ -1,6 +1,10 @@
 package com.eomm.backend.web;
 
 import com.eomm.backend.analyze.AnalysisApiHandler;
+import com.eomm.backend.collect.HeroPurchaseWorker;
+import com.eomm.backend.provider.DeadlockItemDetails;
+import com.eomm.backend.provider.DeadlockStats;
+import com.eomm.backend.provider.HeroPurchaseArchive;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpExchange;
@@ -10,9 +14,11 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executors;
@@ -24,9 +30,13 @@ public final class PlayerLookupApp {
     private static final JsonMapper JSON = new JsonMapper();
     private final AnalysisApiHandler api = new AnalysisApiHandler();
     private final Path benchmarkFile;
+    private final HeroPurchaseArchive.Reader purchases;
 
     private PlayerLookupApp(Path benchmarkFile) {
         this.benchmarkFile = benchmarkFile;
+        var archive = System.getenv("HERO_PURCHASE_ARCHIVE_DIR");
+        purchases = archive == null || archive.isBlank() ? null
+                : HeroPurchaseWorker.withLiveFallback(HeroPurchaseWorker.directoryReader(Path.of(archive)));
     }
 
     public static void main(String[] args) throws IOException {
@@ -48,12 +58,61 @@ public final class PlayerLookupApp {
             }
             switch (path) {
                 case "/", "/index.html" -> serve(exchange, "index.html", "text/html; charset=utf-8");
+                case "/stats.html" -> serve(exchange, "stats.html", "text/html; charset=utf-8");
                 case "/lookup.css" -> serve(exchange, "lookup.css", "text/css; charset=utf-8");
                 case "/lookup.js" -> serve(exchange, "lookup.js", "text/javascript; charset=utf-8");
+                case "/stats-ui.js", "/stats-page.js" -> serve(exchange, path.substring(1), "text/javascript; charset=utf-8");
                 case "/benchmark.json", "/rolling-benchmarks.json" -> serveBenchmark(exchange, benchmarkFile);
+                case "/hero-stats.json", "/item-stats.json", "/hero-catalog.json", "/stats-detail.json", "/hero-purchases.json" ->
+                        serveStats(exchange, path);
                 default -> error(exchange, 404, "Page not found");
             }
         }
+    }
+
+    private void serveStats(HttpExchange exchange, String path) throws IOException {
+        if (!methodAllowed(exchange, "GET")) {
+            return;
+        }
+        String body;
+        try {
+            if ("/hero-catalog.json".equals(path)) {
+                body = DeadlockStats.loadHeroCatalog();
+            } else {
+                var query = statsQuery(exchange.getRequestURI().getRawQuery());
+                var filters = DeadlockStats.Filters.parse(query.get("window"), query.get("minRank"),
+                        query.get("maxRank"), query.get("hero"));
+                if ("/stats-detail.json".equals(path)) {
+                    body = DeadlockItemDetails.load(purchases, filters, query.get("kind"), query.get("id"));
+                } else if ("/hero-purchases.json".equals(path)) {
+                    body = DeadlockItemDetails.loadPurchases(purchases, filters, query.get("id"), query.get("cutoff"),
+                            query.get("day"), query.get("after"), query.get("shopVersion"));
+                } else {
+                    var stats = "/hero-stats.json".equals(path) ? DeadlockStats.HEROES : DeadlockStats.ITEMS;
+                    body = stats.load(filters);
+                }
+            }
+        } catch (IllegalArgumentException exception) {
+            error(exchange, 400, exception.getMessage());
+            return;
+        } catch (IOException exception) {
+            error(exchange, 502, DeadlockStats.UNAVAILABLE);
+            return;
+        }
+        send(exchange, 200, "application/json; charset=utf-8", body.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static Map<String, String> statsQuery(String raw) {
+        var query = new HashMap<String, String>();
+        if (raw != null) {
+            for (String pair : raw.split("&")) {
+                String[] parts = pair.split("=", 2);
+                if (parts.length == 2) {
+                    query.put(URLDecoder.decode(parts[0], StandardCharsets.UTF_8), URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
+                }
+            }
+        }
+        return query;
     }
 
     private void serveBenchmark(HttpExchange exchange, Path file) throws IOException {
@@ -102,7 +161,10 @@ public final class PlayerLookupApp {
                 return;
             }
             exchange.getResponseHeaders().set("Content-Security-Policy",
-                    "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+                    "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self' "
+                            + DeadlockStats.IMAGE_SOURCE
+                            + " https://cdn.akamai.steamstatic.com/apps/deadlock/images/react/cityneversleeps/fairfax_plaza_01.jpg;"
+                            + " font-src 'self' https://fonts.gstatic.com/s/comicneue/");
             send(exchange, 200, type, resource.readAllBytes());
         }
     }

@@ -1,0 +1,366 @@
+'use strict';
+
+const params = new URLSearchParams(location.search);
+const kind = params.get('kind');
+const id = params.get('id');
+const title = document.querySelector('#stats-detail-title');
+const scope = document.querySelector('#stats-detail-scope');
+const status = document.querySelector('#stats-detail-status');
+const retry = document.querySelector('#stats-detail-retry');
+const content = document.querySelector('#stats-detail-content');
+const back = document.querySelector('#stats-back');
+const windowNames = { '24h': 'Last 24 hours', '7d': 'Last 7 days', '14d': 'Last 14 days',
+  '30d': 'Last 30 days', patch: 'Current patch' };
+const filters = new URLSearchParams(params);
+filters.delete('kind');
+filters.delete('id');
+const spikeCategories = [['weapon', 'Weapon'], ['vitality', 'Vitality'], ['spirit', 'Spirit']];
+let purchaseScan;
+const listView = kind === 'item' ? 'item-stats' : 'hero-stats';
+back.textContent = kind === 'item' ? 'All item stats' : 'All hero stats';
+back.href = 'index.html' + (filters.size ? '?' + filters : '') + '#' + listView;
+const navLink = document.querySelector(`[data-view="${listView}"]`);
+navLink.href = back.href;
+navLink.setAttribute('aria-current', 'location');
+
+function reportCard(name, controls) {
+  const panel = element('section', undefined, 'surface stats-report');
+  const header = element('div', undefined, 'stats-report-head');
+  header.append(element('h2', name));
+  if (controls) header.append(controls);
+  const results = element('div', undefined, 'stats-report-results');
+  panel.append(header, results);
+  return { panel, results };
+}
+
+function segmented(label, options, current, onChange) {
+  const group = element('fieldset', undefined, 'stats-segments');
+  group.append(element('legend', label, 'visually-hidden'));
+  for (const [value, name] of options) {
+    const option = element('label');
+    const control = element('input', undefined, 'visually-hidden');
+    control.type = 'radio';
+    control.name = label;
+    control.value = value;
+    control.checked = value === current;
+    control.addEventListener('change', () => onChange(value));
+    option.append(control, element('span', name));
+    group.append(option);
+  }
+  return group;
+}
+
+function reportTable(name, columns, rows, empty = 'No rows meet the match minimum.') {
+  if (!rows.length) return element('p', empty, 'stats-empty muted');
+  const table = dataTable(name, columns, rows);
+  table.tabIndex = 0;
+  table.setAttribute('role', 'region');
+  table.setAttribute('aria-label', name);
+  return table;
+}
+
+function showProfile(name, icon, category, facts) {
+  title.replaceChildren(assetLabel(name, icon, kind, category));
+  document.title = name + ' · EOMMStats';
+  scope.replaceChildren(...facts.filter(Boolean).map(fact => element('span', fact)));
+}
+
+function itemEntry(item) {
+  const cohort = new URLSearchParams(filters);
+  if (kind === 'hero') cohort.set('hero', id);
+  return statsEntry('item', item, cohort);
+}
+
+function purchaseCells(result) {
+  return [displayRate(result.wins / result.matches), number.format(result.matches),
+    purchaseTime(result.buyTime), result.netWorth == null ? '—' : roundedNumber(result.netWorth)];
+}
+
+function renderHero(detail, facts) {
+  const through = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    .format(new Date(detail.through));
+  showProfile(detail.name, detail.icon, null, [...facts, detail.patch,
+    'Data through ' + through,
+    number.format(detail.appearances) + ' analyzed appearances']);
+
+  const purchaseColumns = ['Item', 'Win rate', 'Matches', 'Avg. buy time', 'Avg. net worth'];
+  const purchaseRows = buys => buys.map(row => [itemEntry(row.item), ...purchaseCells(row.result)]);
+
+  const refreshLane = limit => lane.results.replaceChildren(reportTable('Lane items', purchaseColumns,
+    purchaseRows(detail.lanes[limit]), 'No lane purchases meet the match minimum.'));
+  const laneControls = element('div', undefined, 'stats-lane-controls');
+  laneControls.append(element('span', 'Net worth at purchase', 'small muted'),
+    segmented('Maximum lane net worth', Object.keys(detail.lanes).map(limit => [limit, '< ' + number.format(limit)]),
+      '6000', refreshLane));
+  const lane = reportCard('Lane items', laneControls);
+  refreshLane('6000');
+
+  const first = reportCard('First Tier 4 purchase',
+    element('span', number.format(detail.firstMatches) + ' qualifying matches', 'small muted'));
+  first.results.append(reportTable('First Tier 4 purchase', purchaseColumns, purchaseRows(detail.firstTierFour),
+    'No first Tier 4 purchases meet the match minimum.'));
+
+  let category = 'weapon';
+  let mode = 'exact';
+  const controls = segmented('Investment at first crossing', [['exact', 'Exactly 4,800'], ['crossing', '4,800+']],
+    mode, value => { mode = value; refreshSpikes(); });
+  const spikes = reportCard('4,800-soul investment', controls);
+  const spikeControls = element('div', undefined, 'stats-spike-controls');
+  const spikeCount = element('span', undefined, 'small muted');
+  spikeControls.append(segmented('Item category', spikeCategories, category, value => {
+    category = value;
+    refreshSpikes();
+  }), spikeCount);
+  spikes.panel.insertBefore(spikeControls, spikes.results);
+  function refreshSpikes() {
+    const exact = mode === 'exact';
+    const selected = exact ? detail.exactSpikes : detail.spikes;
+    const matches = (exact ? detail.exactMatches : detail.spikeMatches)[category];
+    spikeCount.textContent = number.format(matches) + ' qualifying matches';
+    const rows = selected[category].map(row => {
+      const build = element('div', undefined, 'stats-build');
+      build.append(...row.items.map(itemEntry));
+      return exact ? [build, ...purchaseCells(row.result)]
+        : [build, number.format(row.investment), ...purchaseCells(row.result)];
+    });
+    const extraColumns = exact ? [] : ['Investment'];
+    const label = spikeCategories.find(([value]) => value === category)[1];
+    spikes.results.replaceChildren(reportTable(label + ' investment', ['Items held', ...extraColumns,
+      ...purchaseColumns.slice(1)], rows, 'No item combinations meet the match minimum.'));
+  }
+  refreshSpikes();
+
+  const notes = element('details', undefined, 'method stats-method');
+  const coverage = detail.preparedDays === detail.days
+    ? 'Loaded from the background refresh.' : 'Dates awaiting the background refresh were fetched on demand.';
+  notes.append(element('summary', 'Coverage and ranking'),
+    element('p', `Used ${number.format(detail.matchesScanned)} ranked matches for the selected dates and ranks. `
+      + coverage + ' '
+      + `Rows need at least ${detail.minimumMatches} matches and are ranked by the lower confidence bound of their win rate. `
+      + 'Investment uses current shop prices and the items held at the first crossing.'));
+  content.append(lane.panel, first.panel, spikes.panel, notes);
+}
+
+function renderItem(detail, facts) {
+  const { item, overview } = detail;
+  const category = item.category && item.category[0].toUpperCase() + item.category.slice(1);
+  showProfile(item.name, item.icon, item.category, [category, 'Tier ' + number.format(item.tier),
+    number.format(item.cost) + ' souls', ...facts, detail.selectedHero && detail.selectedHero + ' filter']);
+  if (overview) {
+    const metrics = element('dl', undefined, 'surface stats-kpis');
+    for (const [label, value] of [
+      ['Buyer matches', number.format(overview.matches)], ['Win rate', displayRate(overview.winRate)],
+      ['Purchase rate', displayRate(overview.purchaseRate)],
+      ['Avg. buy time', overview.buyTime == null ? '—' : purchaseTime(overview.buyTime)],
+      ['Sell rate', displayRate(overview.sellRate)],
+    ]) {
+      const metric = element('div');
+      metric.append(element('dt', label, 'small muted'), element('dd', value));
+      metrics.append(metric);
+    }
+    content.append(metrics);
+  }
+
+  const sections = element('div', undefined, 'stats-item-grid');
+  const buyers = reportCard('Top heroes by purchases', detail.selectedHero && element('span', 'All heroes', 'small muted'));
+  buyers.results.append(reportTable('Top heroes by purchases', ['Hero', 'Win rate', 'Buyer matches'],
+    detail.byHero.map(hero => [statsEntry('hero', hero, filters), displayRate(hero.winRate),
+      number.format(hero.matches)]), 'No heroes have enough buyer matches.'));
+  const timing = reportCard('Net worth at purchase');
+  timing.results.append(reportTable('Net worth at purchase', ['Souls', 'Win rate', 'Buyer matches', 'Avg. buy time'],
+    detail.netWorth.map(row => [`${number.format(row.from)}–${number.format(row.from + 4999)}`,
+      displayRate(row.wins + row.losses ? row.wins / (row.wins + row.losses) : null),
+      number.format(row.matches), purchaseTime(row.buyTime)]), 'No net worth ranges have enough buyer matches.'));
+  sections.append(buyers.panel, timing.panel);
+  content.append(sections);
+}
+
+function startPurchaseScan(detail) {
+  const cutoff = Date.parse(detail.through) / 1000;
+  const from = Date.parse(detail.from) / 1000;
+  const days = [];
+  const dayLength = 86400;
+  for (let day = Math.floor(from / dayLength) * dayLength; day < cutoff && from < cutoff; day += dayLength) {
+    days.push({ day, after: null, done: false, busy: false });
+  }
+  return {
+    detail, cutoff, days, matchesScanned: 0, appearances: 0,
+    first: new Map(), lanes: Object.fromEntries(detail.laneLimits.map(limit => [limit, new Map()])),
+    spikes: Object.fromEntries(spikeCategories.map(([category]) => [category, new Map()])),
+  };
+}
+
+function mergeRows(target, rows, keyOf) {
+  for (const row of rows) {
+    const key = keyOf(row);
+    const saved = target.get(key);
+    if (!saved) target.set(key, row);
+    else row.totals.forEach((value, index) => { saved.totals[index] += value; });
+  }
+}
+
+function mergePurchasePage(scan, page) {
+  scan.matchesScanned += page.matchesScanned;
+  scan.appearances += page.appearances;
+  mergeRows(scan.first, page.firstTierFour, row => row.id);
+  for (const [limit, rows] of Object.entries(page.lanes)) {
+    mergeRows(scan.lanes[limit], rows, row => row.id);
+  }
+  for (const [category, rows] of Object.entries(page.spikes)) {
+    mergeRows(scan.spikes[category], rows, row => row.ids.join(','));
+  }
+}
+
+function purchaseScore([matches, wins]) {
+  const rate = wins / matches;
+  const z = 1.96;
+  const variance = (rate * (1 - rate) + z * z / (4 * matches)) / matches;
+  return (rate + z * z / (2 * matches) - z * Math.sqrt(variance)) / (1 + z * z / matches);
+}
+
+function finishPurchaseScan(scan) {
+  const { shop, minimumMatches } = scan.detail;
+  const result = ([matches, wins, time, netWorth, knownWorth]) => ({
+    matches, wins, buyTime: time / matches, netWorth: knownWorth ? netWorth / knownWorth : null,
+  });
+  const sum = rows => rows.reduce((count, row) => count + row.totals[0], 0);
+  const top = rows => rows.filter(row => row.totals[0] >= minimumMatches)
+    .sort((a, b) => purchaseScore(b.totals) - purchaseScore(a.totals) || b.totals[0] - a.totals[0]
+      || String(a.ids ?? a.id).localeCompare(String(b.ids ?? b.id)))
+    .slice(0, 8);
+  const buys = rows => top([...rows]).map(row => ({ item: shop[row.id], result: result(row.totals) }));
+  const spikes = rows => top(rows).map(row => ({
+    items: row.ids.map(id => shop[id]), investment: row.investment, result: result(row.totals),
+  }));
+
+  const report = {
+    ...scan.detail, shop: undefined, matchesScanned: scan.matchesScanned, appearances: scan.appearances,
+    preparedDays: scan.days.filter(day => day.prepared).length, days: scan.days.length,
+    firstMatches: sum([...scan.first.values()]), firstTierFour: buys(scan.first.values()),
+    lanes: Object.fromEntries(Object.entries(scan.lanes).map(([limit, rows]) => [limit, buys(rows.values())])),
+    spikes: {}, exactSpikes: {}, spikeMatches: {}, exactMatches: {},
+  };
+  for (const [category] of spikeCategories) {
+    const rows = [...scan.spikes[category].values()];
+    const exact = rows.filter(row => row.investment === 4800);
+    report.spikeMatches[category] = sum(rows);
+    report.exactMatches[category] = sum(exact);
+    report.spikes[category] = spikes(rows);
+    report.exactSpikes[category] = spikes(exact);
+  }
+  return report;
+}
+
+async function fetchStats(url) {
+  const response = await fetch(url);
+  if (response.ok) return response.json();
+  const payload = await response.json().catch(() => ({}));
+  const error = new Error(payload.error || 'Stats are temporarily unavailable.');
+  error.retryable = response.status === 429 || response.status >= 500;
+  throw error;
+}
+
+async function fetchPurchasePage(query) {
+  const url = 'hero-purchases.json?' + query;
+  try {
+    return await fetchStats(url);
+  } catch (error) {
+    if (!error.retryable && !(error instanceof TypeError)) throw error;
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    return fetchStats(url);
+  }
+}
+
+async function scanPurchasePages(scan) {
+  let failure;
+  const update = () => {
+    const complete = scan.days.filter(day => day.done).length;
+    const nowScanned = number.format(scan.matchesScanned);
+    message(status, `Loading purchase stats · ${complete} of ${scan.days.length} dates complete · ${nowScanned} matches`);
+  };
+  update();
+
+  async function nextDay() {
+    while (!failure) {
+      const day = scan.days.find(day => !day.done && !day.busy);
+      if (!day) return;
+      day.busy = true;
+      try {
+        while (!day.done && !failure) {
+          const query = new URLSearchParams(filters);
+          query.set('id', id);
+          query.set('cutoff', scan.cutoff);
+          query.set('day', day.day);
+          query.set('shopVersion', scan.detail.shopVersion);
+          if (day.after != null) query.set('after', day.after);
+          const page = await fetchPurchasePage(query);
+          mergePurchasePage(scan, page);
+          day.after = page.next;
+          day.done = page.next == null;
+          day.prepared = page.prepared === true;
+          update();
+        }
+      } catch (error) {
+        failure ??= error;
+      } finally {
+        day.busy = false;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: 3 }, nextDay));
+  if (failure) throw failure;
+  return finishPurchaseScan(scan);
+}
+
+async function heroReport(facts) {
+  if (!purchaseScan) {
+    const detail = await fetchStats('stats-detail.json?' + params);
+    purchaseScan = startPurchaseScan(detail);
+  }
+  const { detail } = purchaseScan;
+  showProfile(detail.name, detail.icon, null, [...facts, detail.patch]);
+  const key = 'hero-purchases-v2:' + params;
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(key));
+    if (stored?.through === detail.through && stored.from === detail.from && stored.shopVersion === detail.shopVersion) {
+      return stored;
+    }
+  } catch {
+    // Stats still work when storage is unavailable.
+  }
+  const report = await scanPurchasePages(purchaseScan);
+  try {
+    sessionStorage.setItem(key, JSON.stringify(report));
+  } catch {
+    // The calculated stats can still be displayed.
+  }
+  return report;
+}
+
+async function load() {
+  const validKind = kind === 'hero' || kind === 'item';
+  if (!validKind || !/^[1-9][0-9]{0,9}$/.test(id ?? '')) {
+    message(status, 'Choose a hero or item from the stats list.');
+    return;
+  }
+
+  message(status, kind === 'hero' ? 'Analyzing ranked purchases…' : 'Loading item stats…');
+  retry.hidden = true;
+  content.replaceChildren();
+  try {
+    const facts = [windowNames[params.get('window') ?? '7d'], rankRangeLabel(params)];
+    if (kind === 'hero') renderHero(await heroReport(facts), facts);
+    else renderItem(await fetchStats('stats-detail.json?' + params), facts);
+    message(status, '');
+  } catch (error) {
+    const reason = error instanceof SyntaxError ? 'Stats are temporarily unavailable.' : error.message;
+    const progress = purchaseScan ? ` Analysis paused at ${number.format(purchaseScan.matchesScanned)} matches.` : '';
+    message(status, reason + progress);
+    retry.textContent = purchaseScan ? 'Resume analysis' : 'Retry';
+    retry.hidden = false;
+  }
+}
+
+retry.addEventListener('click', load);
+load();

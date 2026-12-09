@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#15171b">
   <title>EOMMStats · Deadlock</title>
   <link rel="stylesheet" href="lookup.css">
+  <script src="stats-ui.js" defer></script>
   <script src="lookup.js" defer></script>
 </head>
 <body>
@@ -13,14 +14,121 @@
     <div class="shell header-content">
       <a class="brand" href="#analysis">EOMM<span>Stats</span></a>
       <nav class="views" aria-label="Main navigation">
-        <a href="#analysis" data-view="analysis">Analysis</a>
-        <a href="#lookup" data-view="lookup">Player Lookup</a>
+        <a href="#analysis" data-view="analysis">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M8 15l4-5 4 2 5-7"/></svg>
+          Analysis
+        </a>
+        <a href="#hero-stats" data-view="hero-stats">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-4 8-8 10-4-2-8-5-8-10V6zM12 7l1.5 3 3.5.5-2.5 2.5.5 3.5-3-1.7-3 1.7.5-3.5L7 10.5l3.5-.5z"/></svg>
+          Hero Stats
+        </a>
+        <a href="#item-stats" data-view="item-stats">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg>
+          Item Stats
+        </a>
+        <a href="#lookup" data-view="lookup">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.2 15.2L21 21"/></svg>
+          Player Lookup
+        </a>
       </nav>
       <span class="game-label">Deadlock</span>
     </div>
   </header>
 
   <main class="shell">
+    <template id="stats-sample-fields">
+      <label>Time window <select name="window">
+        <option value="24h">Last 24 hours</option>
+        <option value="7d" selected>Last 7 days</option>
+        <option value="14d">Last 14 days</option>
+        <option value="30d">Last 30 days</option>
+        <option value="patch">Since latest patch</option>
+      </select></label>
+      <div class="stats-rank" role="group" aria-label="Lobby rank">
+        <div class="rank-heading">
+          <span>Lobby rank</span>
+          <strong class="rank-selection">All ranks</strong>
+          <button type="button" class="rank-reset" aria-label="Reset lobby rank" disabled>Reset</button>
+        </div>
+        <div class="rank-slider">
+          <div class="rank-track" aria-hidden="true"><span></span></div>
+          <input type="range" name="minRank" min="1" max="11" value="1" aria-label="Minimum lobby rank">
+          <input type="range" name="maxRank" min="1" max="11" value="11" aria-label="Maximum lobby rank">
+        </div>
+        <div class="rank-endpoints" aria-hidden="true"><span>Initiate</span><span>Eternus</span></div>
+      </div>
+    </template>
+
+    <section id="hero-stats-view" aria-labelledby="hero-stats-title" hidden>
+      <div class="page-heading">
+        <h1 id="hero-stats-title">Hero Stats</h1>
+        <p class="muted small stats-window" hidden></p>
+      </div>
+      <div class="surface stats-panel">
+        <form class="stats-controls stats-sample" aria-label="Hero stats filters">
+          <button type="submit">Apply filters</button>
+        </form>
+        <div class="stats-tabs" role="tablist" aria-label="Hero stat views">
+          <button type="button" role="tab" id="hero-stats-overview-tab" aria-controls="hero-stats-overview" aria-selected="true" data-metrics="overview">Overview</button>
+          <button type="button" role="tab" id="hero-stats-combat-tab" aria-controls="hero-stats-combat" aria-selected="false" tabindex="-1" data-metrics="combat">Combat</button>
+          <button type="button" role="tab" id="hero-stats-economy-tab" aria-controls="hero-stats-economy" aria-selected="false" tabindex="-1" data-metrics="economy">Economy &amp; objectives</button>
+        </div>
+        <div class="stats-controls">
+          <label>Search heroes <input class="stats-search" type="search" autocomplete="off"></label>
+          <span class="stats-status muted small" role="status"></span>
+          <button class="stats-retry" type="button" hidden>Retry</button>
+        </div>
+        <div class="stats-results" role="tabpanel" id="hero-stats-overview" aria-labelledby="hero-stats-overview-tab"></div>
+        <div class="stats-results" role="tabpanel" id="hero-stats-combat" aria-labelledby="hero-stats-combat-tab" hidden></div>
+        <div class="stats-results" role="tabpanel" id="hero-stats-economy" aria-labelledby="hero-stats-economy-tab" hidden></div>
+      </div>
+      <details class="method stats-method">
+        <summary>How hero stats are calculated</summary>
+        <p>Pick rate estimates the share of eligible ranked matches where the hero appeared. Lobby rank uses the average badge of both teams. Win rate uses scored appearances.</p>
+      </details>
+    </section>
+
+    <section id="item-stats-view" aria-labelledby="item-stats-title" hidden>
+      <div class="page-heading">
+        <h1 id="item-stats-title">Item Stats</h1>
+        <p class="muted small stats-window" hidden></p>
+      </div>
+      <div class="surface stats-panel">
+        <form class="stats-controls stats-sample" aria-label="Item stats filters">
+          <label>Hero
+            <span class="hero-picker">
+              <select name="hero"><option value="">All heroes</option></select>
+              <span class="hero-picker-icon" hidden></span>
+            </span>
+          </label>
+          <button type="submit">Apply filters</button>
+        </form>
+        <div class="stats-controls">
+          <label>Search items <input class="stats-search" type="search" autocomplete="off"></label>
+          <label>Category <select class="stats-category">
+            <option value="">All categories</option>
+            <option value="weapon">Weapon</option>
+            <option value="vitality">Vitality</option>
+            <option value="spirit">Spirit</option>
+          </select></label>
+          <label>Tier <select class="stats-tier">
+            <option value="">All tiers</option>
+            <option value="1">Tier 1</option>
+            <option value="2">Tier 2</option>
+            <option value="3">Tier 3</option>
+            <option value="4">Tier 4</option>
+          </select></label>
+          <span class="stats-status muted small" role="status"></span>
+          <button class="stats-retry" type="button" hidden>Retry</button>
+        </div>
+        <div class="stats-results"></div>
+      </div>
+      <details class="method stats-method">
+        <summary>How item stats are calculated</summary>
+        <p>Purchase rate uses all appearances for the selected hero or heroes. Items appear after 20 buyer matches. Tier and cost follow the current shop.</p>
+      </details>
+    </section>
+
     <div id="analysis-view" hidden>
       <section aria-labelledby="analysis-title">
         <div class="page-heading">
@@ -161,7 +269,7 @@
         </div>
         <div class="surface history-panel table-wrap" tabindex="0" role="region" aria-label="Season matches">
           <table>
-            <thead><tr><th scope="col">Match ID</th><th scope="col">Played</th><th scope="col">Queue</th><th scope="col">Result</th><th scope="col">Prior results</th></tr></thead>
+            <thead><tr><th scope="col">Match ID</th><th scope="col">Played</th><th scope="col">Hero</th><th scope="col">Queue</th><th scope="col">Reported rank</th><th scope="col">Result</th><th scope="col">Prior results</th></tr></thead>
             <tbody id="match-rows"></tbody>
           </table>
         </div>
@@ -186,7 +294,7 @@
       </section>
     </div>
 
-    <footer class="small muted">Source <a href="https://api.deadlock-api.com/docs/">Deadlock API</a> · Match histories may have gaps.</footer>
+    <footer class="small muted">Source <a href="https://api.deadlock-api.com/docs/">Deadlock API</a> · Match histories may have gaps. · <a href="https://www.playdeadlock.com/cityneversleeps/">Background art by Valve</a></footer>
   </main>
 </body>
 </html>

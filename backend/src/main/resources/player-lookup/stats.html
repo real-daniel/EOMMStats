@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#15171b">
+  <title>Stats details · EOMMStats</title>
+  <link rel="stylesheet" href="lookup.css">
+  <script src="stats-ui.js" defer></script>
+  <script src="stats-page.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-content">
+      <a class="brand" href="index.html#analysis">EOMM<span>Stats</span></a>
+      <nav class="views" aria-label="Main navigation">
+        <a href="index.html#analysis" data-view="analysis">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M8 15l4-5 4 2 5-7"/></svg>
+          Analysis
+        </a>
+        <a href="index.html#hero-stats" data-view="hero-stats">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 4v6c0 5-4 8-8 10-4-2-8-5-8-10V6zM12 7l1.5 3 3.5.5-2.5 2.5.5 3.5-3-1.7-3 1.7.5-3.5L7 10.5l3.5-.5z"/></svg>
+          Hero Stats
+        </a>
+        <a href="index.html#item-stats" data-view="item-stats">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg>
+          Item Stats
+        </a>
+        <a href="index.html#lookup" data-view="lookup">
+          <svg class="view-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.2 15.2L21 21"/></svg>
+          Player Lookup
+        </a>
+      </nav>
+      <span class="game-label">Deadlock</span>
+    </div>
+  </header>
+
+  <main class="shell stats-page">
+    <a class="stats-back" id="stats-back" href="index.html#hero-stats">All hero stats</a>
+    <header class="surface stats-profile">
+      <h1 id="stats-detail-title">Stats details</h1>
+      <div id="stats-detail-scope" class="stats-scope muted small"></div>
+    </header>
+    <p id="stats-detail-status" class="surface stats-loading" role="status">Loading stats…</p>
+    <button type="button" id="stats-detail-retry" hidden>Retry</button>
+    <div id="stats-detail-content"></div>
+    <footer class="small muted"><a href="https://api.deadlock-api.com/docs/">Deadlock API</a> · <a href="https://www.playdeadlock.com/cityneversleeps/">Background art by Valve</a></footer>
+  </main>
+</body>
+</html>

@@ -964,7 +964,7 @@ const heroColumns = [
 ];
 statViews.set('hero-stats', createStatsView('hero-stats', {
   overview: [...heroColumns,
-    ['pickShare', 'Pick share', value => percent.format(value)],
+    ['pickRate', 'Pick Rate', value => percent.format(value)],
     ['wins', 'Wins', value => number.format(value)],
     ['losses', 'Losses', value => number.format(value)],
   ],

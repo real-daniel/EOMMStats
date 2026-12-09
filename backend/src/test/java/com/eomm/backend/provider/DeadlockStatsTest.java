@@ -11,14 +11,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class DeadlockStatsTest {
     @Test
-    void heroPickShareUsesAllPicksAndWinRateUsesScoredPicks() {
+    void heroPickRateUsesEligibleRankedMatchesAndWinRateUsesScoredPicks() {
         var stats = ProviderJson.array(ProviderJson.parse("""
                 [
                   {"hero_id":1,"matches":20,"wins":9,"losses":6,"total_kills":140,"total_deaths":80,
                    "total_assists":200,"total_player_damage":520000,"total_net_worth":720000,
-                   "total_shots_hit":300,"total_shots_missed":100,"total_last_hits":3000},
+                   "total_shots_hit":300,"total_shots_missed":100,"total_last_hits":3000,
+                   "bucket_matches_since_first_day":480},
                   {"hero_id":2,"matches":30,"wins":10,"losses":20,"total_kills":150,"total_deaths":180,
-                   "total_assists":240,"total_player_damage":650000,"total_net_worth":900000}
+                   "total_assists":240,"total_player_damage":650000,"total_net_worth":900000,
+                   "bucket_matches_since_first_day":600}
                 ]
                 """), "hero stats");
         String portrait = DeadlockStats.IMAGE_SOURCE + "images/heroes/inferno_sm.webp";
@@ -29,6 +31,8 @@ class DeadlockStatsTest {
         assertEquals("Infernus", rows.getFirst().name());
         assertEquals(portrait, rows.getFirst().icon());
         assertEquals(0.4, rows.getFirst().pickShare());
+        assertEquals(0.5, rows.getFirst().pickRate());
+        assertEquals(0.6, rows.getLast().pickRate());
         assertEquals(0.6, rows.getFirst().winRate());
         assertEquals(7, rows.getFirst().kills());
         assertEquals(0.75, rows.getFirst().accuracy());

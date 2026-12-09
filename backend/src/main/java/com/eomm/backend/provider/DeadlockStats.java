@@ -40,6 +40,7 @@ public enum DeadlockStats {
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private static final JsonMapper JSON = new JsonMapper();
     private static final Map<String, Integer> WINDOWS = Map.of("24h", 1, "7d", 7, "14d", 14, "30d", 30);
+    private static final int RANKED_PLAYERS_PER_MATCH = 12;
     private static final LinkedHashMap<String, CachedData> CACHE = new LinkedHashMap<>(32, 0.75f, true);
 
     public record Filters(String window, Integer minRank, Integer maxRank, Integer hero) {
@@ -180,9 +181,12 @@ public enum DeadlockStats {
             }
             Double hit = average(row, "total_shots_hit", matches);
             Double missed = average(row, "total_shots_missed", matches);
+            long eligiblePicks = row.path("bucket_matches_since_first_day").asLong(picks);
+            long matchSlots = matches * RANKED_PLAYERS_PER_MATCH;
             var asset = catalog.get(id);
             rows.add(new Hero(id, name(asset, "Hero " + id), heroIcon(asset), matches, wins, losses, ratio(wins, wins + losses),
-                    ratio(matches, picks), ratio(count(row, "total_kills"), matches),
+                    ratio(matches, picks), matchSlots <= eligiblePicks ? ratio(matchSlots, eligiblePicks) : null,
+                    ratio(count(row, "total_kills"), matches),
                     ratio(count(row, "total_deaths"), matches), ratio(count(row, "total_assists"), matches),
                     ratio(count(row, "total_player_damage"), matches), ratio(count(row, "total_net_worth"), matches),
                     average(row, "total_player_damage_taken", matches), average(row, "total_boss_damage", matches),
@@ -311,6 +315,7 @@ public enum DeadlockStats {
     record HeroOption(long id, String name, String icon) {}
 
     record Hero(long id, String name, String icon, long matches, long wins, long losses, Double winRate, Double pickShare,
+                Double pickRate,
                 Double kills, Double deaths, Double assists, Double damage, Double netWorth, Double damageTaken,
                 Double bossDamage, Double lastHits, Double denies, Double accuracy) {}
 

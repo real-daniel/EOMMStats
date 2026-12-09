@@ -14,7 +14,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -22,18 +21,18 @@ import java.util.concurrent.TimeUnit;
 
 import static com.eomm.backend.provider.DeadlockStats.*;
 
-/** Builds item reports and reconstructs shop paths from a bounded sample of ranked matches. */
+/** Builds item reports and aggregates ranked shop paths one page at a time. */
 public final class DeadlockItemDetails {
     private static final JsonMapper JSON = new JsonMapper();
-    private static final int SAMPLE_SLICES = 4;
-    private static final int MATCHES_PER_SLICE = 400;
+    private static final String CLIENT_VERSIONS = "v1/assets/client-versions";
+    private static final int PAGE_SIZE = 1000;
     private static final int MIN_BUYS = 5;
     private static final int MIN_HERO_BUYS = 20;
     private static final int INVESTMENT_SPIKE = 4800;
     private static final int CORRUPTED_FLAG = 1 << 23;
     private static final List<Integer> LANE_LIMITS = List.of(3000, 4500, 6000, 8000);
     private static final List<String> CATEGORIES = List.of("weapon", "vitality", "spirit");
-    private static final LinkedHashMap<SampleKey, CompletableFuture<HeroDetail>> BUILD_CACHE =
+    private static final LinkedHashMap<PageKey, CompletableFuture<PurchasePage>> PAGE_CACHE =
             new LinkedHashMap<>(16, 0.75f, true);
 
     private DeadlockItemDetails() {}
@@ -47,12 +46,12 @@ public final class DeadlockItemDetails {
             throw new IllegalArgumentException("Choose a valid hero or item.");
         }
         long id = Long.parseLong(identifier);
-        Instant now = Instant.now();
-        Instant through = now.truncatedTo(ChronoUnit.HOURS);
+        Instant through = Instant.now().truncatedTo(ChronoUnit.HOURS);
         try {
             var heroCatalog = get(HERO_ASSETS, through);
-            var itemCatalog = get(ITEM_ASSETS, through);
-            var sample = window(filters, now, through);
+            long shopVersion = "hero".equals(kind) ? currentShopVersion(through) : 0;
+            var itemCatalog = get(shopVersion == 0 ? ITEM_ASSETS : versionedShop(shopVersion), through);
+            var sample = window(filters, through);
             var heroes = catalog(heroCatalog.get());
             var items = catalog(itemCatalog.get());
             if ("hero".equals(kind)) {
@@ -60,7 +59,9 @@ public final class DeadlockItemDetails {
                 if (hero == null) {
                     throw new IllegalArgumentException("Hero details are unavailable.");
                 }
-                return JSON.writeValueAsString(heroBuilds(filters, sample, id, hero, items).get());
+                return JSON.writeValueAsString(new HeroDetail(hero.path("name").asText(), heroIcon(hero),
+                        sample.from().toString(), sample.through().toString(), sample.patch(), MIN_BUYS,
+                        LANE_LIMITS, shopVersion, shop(items)));
             }
             var item = items.get(id);
             if (item == null) {
@@ -75,47 +76,93 @@ public final class DeadlockItemDetails {
         }
     }
 
-    private static synchronized CompletableFuture<HeroDetail> heroBuilds(
-            Filters filters, Window window, long id, JsonNode hero, Map<Long, JsonNode> catalog) {
-        var key = new SampleKey(window, filters.minRank(), filters.maxRank(), id);
-        var cached = BUILD_CACHE.get(key);
-        if (cached != null && !cached.isCompletedExceptionally()) {
-            return cached;
+    public static String loadPurchases(Filters filters, String hero, String cutoffValue,
+                                       String dayValue, String cursorValue, String versionValue) throws IOException {
+        int id = (int) positiveInteger(hero, 255, "hero");
+        long cutoff = positiveInteger(cutoffValue, Long.MAX_VALUE / 2, "report time");
+        long day = positiveInteger(dayValue, Long.MAX_VALUE / 2, "match date");
+        long version = positiveInteger(versionValue, 0xffff_ffffL, "shop version");
+        long after = cursorValue == null ? 0 : positiveInteger(cursorValue, Long.MAX_VALUE / 2, "match cursor");
+        var now = Instant.now();
+        var hour = now.truncatedTo(ChronoUnit.HOURS);
+        if (cutoff % 3600 != 0 || cutoff > hour.getEpochSecond()
+                || cutoff < hour.minus(1, ChronoUnit.DAYS).getEpochSecond() || day % 86400 != 0) {
+            throw new IllegalArgumentException("Open hero stats again to refresh the reporting window.");
         }
+        var through = Instant.ofEpochSecond(cutoff);
+        try {
+            // Use the same patch selected by the report, even if a later patch appears mid-scan.
+            var report = window(filters, through);
+            long start = Math.max(day, report.from().getEpochSecond());
+            long end = Math.min(day + 86400, cutoff);
+            if (start >= end) {
+                throw new IllegalArgumentException("Choose a day in the reporting window.");
+            }
+            var key = new PageKey(start, end, filters.minRank(), filters.maxRank(), id, after, version);
+            return JSON.writeValueAsString(purchasePage(filters, key, hour).get());
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IOException(UNAVAILABLE, exception);
+        } catch (ExecutionException exception) {
+            throw new IOException(UNAVAILABLE, exception);
+        }
+    }
+
+    private static long positiveInteger(String value, long maximum, String field) {
+        if (value == null || !value.matches("[1-9][0-9]{0,17}") || Long.parseLong(value) > maximum) {
+            throw new IllegalArgumentException("Choose a valid " + field + ".");
+        }
+        return Long.parseLong(value);
+    }
+
+    private static Map<Long, ShopItem> shop(Map<Long, JsonNode> items) {
         var shop = new HashMap<Long, ShopItem>();
-        catalog.values().forEach(item -> {
+        items.values().forEach(item -> {
             var asset = shopItem(item);
             if (asset.cost() > 0 && CATEGORIES.contains(asset.category())) {
                 shop.put(asset.id(), asset);
             }
         });
-        var sample = new HeroSample(id, shop);
-        var requests = new ArrayList<CompletableFuture<Void>>();
-        long length = window.through().getEpochSecond() - window.from().getEpochSecond();
-        for (int slice = 0; slice < SAMPLE_SLICES && length > 0; slice++) {
-            Instant start = window.from().plusSeconds(length * slice / SAMPLE_SLICES);
-            Instant end = window.from().plusSeconds(length * (slice + 1) / SAMPLE_SLICES);
-            if (start.isBefore(end)) {
-                requests.add(streamMatches("v1/matches/metadata" + filters.query(start, end)
-                        + "&hero_ids=" + id + "&include_info=true&include_player_info=false&include_player_items=true"
-                        + "&order_by=start_time&order_direction=desc&limit=" + MATCHES_PER_SLICE, sample::accept));
-            }
-        }
-        var future = CompletableFuture.allOf(requests.toArray(CompletableFuture[]::new))
-                .orTimeout(11, TimeUnit.SECONDS)
-                .thenApply(ignored -> sample.report(hero.path("name").asText(), heroIcon(hero), window));
-        BUILD_CACHE.put(key, future);
-        if (BUILD_CACHE.size() > 24) {
-            BUILD_CACHE.pollFirstEntry();
-        }
-        return future;
+        return shop;
     }
 
-    static HeroDetail summarize(List<JsonNode> matches, long hero, String name, String icon,
-                                Window window, Map<Long, ShopItem> shop) {
-        var sample = new HeroSample(hero, shop);
-        matches.forEach(sample::accept);
-        return sample.report(name, icon, window);
+    private static long currentShopVersion(Instant hour) throws IOException, ExecutionException, InterruptedException {
+        var versions = get(CLIENT_VERSIONS, hour).get();
+        long latest = versions.path(versions.size() - 1).asLong();
+        if (latest <= 0) throw new IOException(UNAVAILABLE);
+        return latest;
+    }
+
+    private static String versionedShop(long version) {
+        return ITEM_ASSETS + "?client_version=" + version;
+    }
+
+    private static synchronized CompletableFuture<PurchasePage> purchasePage(Filters filters, PageKey key, Instant hour) {
+        var cached = PAGE_CACHE.get(key);
+        if (cached != null && !cached.isCompletedExceptionally()) {
+            return cached;
+        }
+        var page = get(versionedShop(key.shopVersion()), hour).thenCompose(items -> {
+            var totals = new HeroSample(key.hero(), shop(catalog(items)));
+            String path = "v1/matches/metadata"
+                    + filters.query(Instant.ofEpochSecond(key.start()), Instant.ofEpochSecond(key.end()))
+                    + "&hero_ids=" + key.hero() + "&include_info=true&include_player_info=false&include_player_items=true"
+                    + "&order_by=match_id&order_direction=asc&limit=" + PAGE_SIZE
+                    + (key.after() == 0 ? "" : "&min_match_id=" + (key.after() + 1));
+            return streamMatches(path, totals::accept).orTimeout(11, TimeUnit.SECONDS)
+                    .thenApply(ignored -> totals.page(key.after()));
+        });
+        PAGE_CACHE.put(key, page);
+        if (PAGE_CACHE.size() > 96) {
+            PAGE_CACHE.pollFirstEntry();
+        }
+        return page;
+    }
+
+    static PurchasePage summarize(List<JsonNode> matches, long hero, Map<Long, ShopItem> shop) {
+        var totals = new HeroSample(hero, shop);
+        matches.forEach(totals::accept);
+        return totals.page(0);
     }
 
     private static final class HeroSample {
@@ -124,7 +171,8 @@ public final class DeadlockItemDetails {
         private final Map<ShopItem, Totals> first = new HashMap<>();
         private final Map<Integer, Map<ShopItem, Totals>> lanes = new LinkedHashMap<>();
         private final Map<String, Map<List<ShopItem>, Totals>> spikes = new LinkedHashMap<>();
-        private final Set<Long> seen = new HashSet<>();
+        private long lastMatch;
+        private int matchesScanned;
         private int appearances;
 
         HeroSample(long hero, Map<Long, ShopItem> shop) {
@@ -134,10 +182,13 @@ public final class DeadlockItemDetails {
             CATEGORIES.forEach(category -> spikes.put(category, new HashMap<>()));
         }
 
-        synchronized void accept(JsonNode match) {
-            if (!seen.add(match.path("match_id").asLong())) {
-                return;
+        void accept(JsonNode match) {
+            long id = match.path("match_id").asLong();
+            if (id <= lastMatch) {
+                throw new IllegalStateException("Match metadata did not advance in match ID order.");
             }
+            lastMatch = id;
+            matchesScanned++;
             String winner = match.path("winning_team").asText();
             if (!team(winner) || match.path("not_scored").asBoolean()) {
                 return;
@@ -168,25 +219,24 @@ public final class DeadlockItemDetails {
             }
         }
 
-        HeroDetail report(String name, String icon, Window window) {
-            var laneRows = new LinkedHashMap<Integer, List<BuyRow>>();
-            lanes.forEach((limit, items) -> laneRows.put(limit, topBuys(items)));
-            var spikeRows = new LinkedHashMap<String, List<SpikeRow>>();
-            var exactSpikes = new LinkedHashMap<String, List<SpikeRow>>();
-            var spikeMatches = new LinkedHashMap<String, Integer>();
-            var exactMatches = new LinkedHashMap<String, Integer>();
-            spikes.forEach((category, items) -> {
-                spikeRows.put(category, topSpikes(items, false));
-                exactSpikes.put(category, topSpikes(items, true));
-                spikeMatches.put(category, items.values().stream().mapToInt(totals -> totals.matches).sum());
-                exactMatches.put(category, items.entrySet().stream()
-                        .filter(entry -> investment(entry.getKey()) == INVESTMENT_SPIKE)
-                        .mapToInt(entry -> entry.getValue().matches).sum());
-            });
-            int firstMatches = first.values().stream().mapToInt(totals -> totals.matches).sum();
-            return new HeroDetail(name, icon, window.from().toString(), window.through().toString(), window.patch(),
-                    appearances, seen.size(), SAMPLE_SLICES * MATCHES_PER_SLICE, MIN_BUYS, firstMatches,
-                    topBuys(first), laneRows, spikeRows, exactSpikes, spikeMatches, exactMatches);
+        PurchasePage page(long after) {
+            if (matchesScanned > 0 && lastMatch <= after) {
+                throw new IllegalStateException("Match metadata cursor did not advance.");
+            }
+            var laneRows = new LinkedHashMap<Integer, List<BuyTotal>>();
+            lanes.forEach((limit, items) -> laneRows.put(limit, buyTotals(items)));
+            var spikeRows = new LinkedHashMap<String, List<SpikeTotal>>();
+            spikes.forEach((category, items) -> spikeRows.put(category, items.entrySet().stream()
+                    .map(entry -> new SpikeTotal(entry.getKey().stream().map(ShopItem::id).toList(),
+                            investment(entry.getKey()), entry.getValue().values()))
+                    .toList()));
+            return new PurchasePage(matchesScanned, appearances, matchesScanned == PAGE_SIZE ? lastMatch : null,
+                    buyTotals(first), laneRows, spikeRows);
+        }
+
+        private List<BuyTotal> buyTotals(Map<ShopItem, Totals> items) {
+            return items.entrySet().stream().map(entry -> new BuyTotal(entry.getKey().id(), entry.getValue().values()))
+                    .toList();
         }
     }
 
@@ -246,32 +296,6 @@ public final class DeadlockItemDetails {
         return "Team0".equals(team) || "Team1".equals(team);
     }
 
-    private static List<BuyRow> topBuys(Map<ShopItem, Totals> items) {
-        return items.entrySet().stream()
-                .filter(entry -> entry.getValue().matches >= MIN_BUYS)
-                .sorted(byResult())
-                .limit(8)
-                .map(entry -> new BuyRow(entry.getKey(), entry.getValue().result()))
-                .toList();
-    }
-
-    private static List<SpikeRow> topSpikes(Map<List<ShopItem>, Totals> combos, boolean exact) {
-        return combos.entrySet().stream()
-                .filter(entry -> entry.getValue().matches >= MIN_BUYS)
-                .sorted(byResult())
-                .map(entry -> new SpikeRow(entry.getKey(), investment(entry.getKey()),
-                        entry.getValue().result()))
-                .filter(row -> !exact || row.investment() == INVESTMENT_SPIKE)
-                .limit(8)
-                .toList();
-    }
-
-    private static <K> Comparator<Map.Entry<K, Totals>> byResult() {
-        return Comparator.<Map.Entry<K, Totals>>comparingDouble(entry -> entry.getValue().score()).reversed()
-                .thenComparing(Comparator.comparingInt((Map.Entry<K, Totals> entry) -> entry.getValue().matches).reversed())
-                .thenComparing(entry -> entry.getKey().toString());
-    }
-
     private static <K> void add(Map<K, Totals> totals, K key, Purchase buy, boolean won) {
         totals.computeIfAbsent(key, unused -> new Totals()).add(buy, won);
     }
@@ -327,31 +351,20 @@ public final class DeadlockItemDetails {
             }
         }
 
-        Result result() {
-            return new Result(matches, wins, (double) time / matches,
-                    netWorthSamples == 0 ? null : (double) netWorth / netWorthSamples);
-        }
-
-        double score() {
-            double rate = (double) wins / matches;
-            double z = 1.96;
-            double variance = (rate * (1 - rate) + z * z / (4 * matches)) / matches;
-            return (rate + z * z / (2 * matches) - z * Math.sqrt(variance)) / (1 + z * z / matches);
+        long[] values() {
+            return new long[]{matches, wins, time, netWorth, netWorthSamples};
         }
     }
 
-    private record SampleKey(Window window, Integer minRank, Integer maxRank, long hero) {}
+    private record PageKey(long start, long end, Integer minRank, Integer maxRank, long hero, long after, long shopVersion) {}
     private record Purchase(ShopItem item, int bought, int sold, Integer netWorth, boolean corrupted) {}
     record ShopItem(long id, String name, String icon, String category, int tier, int cost) {}
-    record Result(int matches, int wins, double buyTime, Double netWorth) {}
-    record BuyRow(ShopItem item, Result result) {}
-    record SpikeRow(List<ShopItem> items, int investment, Result result) {}
-    record HeroDetail(String name, String icon, String from, String through, String patch, int appearances,
-                      int matchesScanned, int sampleLimit, int minimumMatches, int firstMatches,
-                      List<BuyRow> firstTierFour,
-                      Map<Integer, List<BuyRow>> lanes, Map<String, List<SpikeRow>> spikes,
-                      Map<String, List<SpikeRow>> exactSpikes, Map<String, Integer> spikeMatches,
-                      Map<String, Integer> exactMatches) {}
+    record BuyTotal(long id, long[] totals) {}
+    record SpikeTotal(List<Long> ids, int investment, long[] totals) {}
+    record HeroDetail(String name, String icon, String from, String through, String patch, int minimumMatches,
+                      List<Integer> laneLimits, long shopVersion, Map<Long, ShopItem> shop) {}
+    record PurchasePage(int matchesScanned, int appearances, Long next, List<BuyTotal> firstTierFour,
+                        Map<Integer, List<BuyTotal>> lanes, Map<String, List<SpikeTotal>> spikes) {}
     record NetWorthBand(int from, long matches, long wins, long losses, double buyTime) {}
     record ItemDetail(ShopItem item, String selectedHero, Item overview, List<Hero> byHero, List<NetWorthBand> netWorth) {}
 }

@@ -14,6 +14,8 @@ const windowNames = { '24h': 'Last 24 hours', '7d': 'Last 7 days', '14d': 'Last 
 const filters = new URLSearchParams(params);
 filters.delete('kind');
 filters.delete('id');
+const spikeCategories = [['weapon', 'Weapon'], ['vitality', 'Vitality'], ['spirit', 'Spirit']];
+let purchaseScan;
 const listView = kind === 'item' ? 'item-stats' : 'hero-stats';
 back.textContent = kind === 'item' ? 'All item stats' : 'All hero stats';
 back.href = 'index.html' + (filters.size ? '?' + filters : '') + '#' + listView;
@@ -97,13 +99,12 @@ function renderHero(detail, facts) {
 
   let category = 'weapon';
   let mode = 'exact';
-  const categoryNames = [['weapon', 'Weapon'], ['vitality', 'Vitality'], ['spirit', 'Spirit']];
   const controls = segmented('Investment at first crossing', [['exact', 'Exactly 4,800'], ['crossing', '4,800+']],
     mode, value => { mode = value; refreshSpikes(); });
   const spikes = reportCard('4,800-soul investment', controls);
   const spikeControls = element('div', undefined, 'stats-spike-controls');
   const spikeCount = element('span', undefined, 'small muted');
-  spikeControls.append(segmented('Item category', categoryNames, category, value => {
+  spikeControls.append(segmented('Item category', spikeCategories, category, value => {
     category = value;
     refreshSpikes();
   }), spikeCount);
@@ -120,15 +121,15 @@ function renderHero(detail, facts) {
         : [build, number.format(row.investment), ...purchaseCells(row.result)];
     });
     const extraColumns = exact ? [] : ['Investment'];
-    const label = categoryNames.find(([value]) => value === category)[1];
+    const label = spikeCategories.find(([value]) => value === category)[1];
     spikes.results.replaceChildren(reportTable(label + ' investment', ['Items held', ...extraColumns,
       ...purchaseColumns.slice(1)], rows, 'No item combinations meet the match minimum.'));
   }
   refreshSpikes();
 
   const notes = element('details', undefined, 'method stats-method');
-  notes.append(element('summary', 'Sample and ranking'),
-    element('p', `Scanned ${number.format(detail.matchesScanned)} of up to ${number.format(detail.sampleLimit)} ranked matches sampled across the selected window. `
+  notes.append(element('summary', 'Coverage and ranking'),
+    element('p', `Scanned ${number.format(detail.matchesScanned)} ranked matches returned for the selected dates and ranks. `
       + `Rows need at least ${detail.minimumMatches} matches and are ranked by the lower confidence bound of their win rate. `
       + 'Investment uses current shop prices and the items held at the first crossing.'));
   content.append(lane.panel, first.panel, spikes.panel, notes);
@@ -168,6 +169,167 @@ function renderItem(detail, facts) {
   content.append(sections);
 }
 
+function startPurchaseScan(detail) {
+  const cutoff = Date.parse(detail.through) / 1000;
+  const from = Date.parse(detail.from) / 1000;
+  const days = [];
+  const dayLength = 86400;
+  for (let day = Math.floor(from / dayLength) * dayLength; day < cutoff && from < cutoff; day += dayLength) {
+    days.push({ day, after: null, done: false, busy: false });
+  }
+  return {
+    detail, cutoff, days, matchesScanned: 0, appearances: 0,
+    first: new Map(), lanes: Object.fromEntries(detail.laneLimits.map(limit => [limit, new Map()])),
+    spikes: Object.fromEntries(spikeCategories.map(([category]) => [category, new Map()])),
+  };
+}
+
+function mergeRows(target, rows, keyOf) {
+  for (const row of rows) {
+    const key = keyOf(row);
+    const saved = target.get(key);
+    if (!saved) target.set(key, row);
+    else row.totals.forEach((value, index) => { saved.totals[index] += value; });
+  }
+}
+
+function mergePurchasePage(scan, page) {
+  scan.matchesScanned += page.matchesScanned;
+  scan.appearances += page.appearances;
+  mergeRows(scan.first, page.firstTierFour, row => row.id);
+  for (const [limit, rows] of Object.entries(page.lanes)) {
+    mergeRows(scan.lanes[limit], rows, row => row.id);
+  }
+  for (const [category, rows] of Object.entries(page.spikes)) {
+    mergeRows(scan.spikes[category], rows, row => row.ids.join(','));
+  }
+}
+
+function purchaseScore([matches, wins]) {
+  const rate = wins / matches;
+  const z = 1.96;
+  const variance = (rate * (1 - rate) + z * z / (4 * matches)) / matches;
+  return (rate + z * z / (2 * matches) - z * Math.sqrt(variance)) / (1 + z * z / matches);
+}
+
+function finishPurchaseScan(scan) {
+  const { shop, minimumMatches } = scan.detail;
+  const result = ([matches, wins, time, netWorth, knownWorth]) => ({
+    matches, wins, buyTime: time / matches, netWorth: knownWorth ? netWorth / knownWorth : null,
+  });
+  const sum = rows => rows.reduce((count, row) => count + row.totals[0], 0);
+  const top = rows => rows.filter(row => row.totals[0] >= minimumMatches)
+    .sort((a, b) => purchaseScore(b.totals) - purchaseScore(a.totals) || b.totals[0] - a.totals[0]
+      || String(a.ids ?? a.id).localeCompare(String(b.ids ?? b.id)))
+    .slice(0, 8);
+  const buys = rows => top([...rows]).map(row => ({ item: shop[row.id], result: result(row.totals) }));
+  const spikes = rows => top(rows).map(row => ({
+    items: row.ids.map(id => shop[id]), investment: row.investment, result: result(row.totals),
+  }));
+
+  const report = {
+    ...scan.detail, shop: undefined, matchesScanned: scan.matchesScanned, appearances: scan.appearances,
+    firstMatches: sum([...scan.first.values()]), firstTierFour: buys(scan.first.values()),
+    lanes: Object.fromEntries(Object.entries(scan.lanes).map(([limit, rows]) => [limit, buys(rows.values())])),
+    spikes: {}, exactSpikes: {}, spikeMatches: {}, exactMatches: {},
+  };
+  for (const [category] of spikeCategories) {
+    const rows = [...scan.spikes[category].values()];
+    const exact = rows.filter(row => row.investment === 4800);
+    report.spikeMatches[category] = sum(rows);
+    report.exactMatches[category] = sum(exact);
+    report.spikes[category] = spikes(rows);
+    report.exactSpikes[category] = spikes(exact);
+  }
+  return report;
+}
+
+async function fetchStats(url) {
+  const response = await fetch(url);
+  if (response.ok) return response.json();
+  const payload = await response.json().catch(() => ({}));
+  const error = new Error(payload.error || 'Stats are temporarily unavailable.');
+  error.retryable = response.status === 429 || response.status >= 500;
+  throw error;
+}
+
+async function fetchPurchasePage(query) {
+  const url = 'hero-purchases.json?' + query;
+  try {
+    return await fetchStats(url);
+  } catch (error) {
+    if (!error.retryable && !(error instanceof TypeError)) throw error;
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    return fetchStats(url);
+  }
+}
+
+async function scanPurchasePages(scan) {
+  let failure;
+  const update = () => {
+    const complete = scan.days.filter(day => day.done).length;
+    const nowScanned = number.format(scan.matchesScanned);
+    message(status, `Analyzing purchases · ${complete} of ${scan.days.length} UTC dates complete · ${nowScanned} matches scanned`);
+  };
+  update();
+
+  async function nextDay() {
+    while (!failure) {
+      const day = scan.days.find(day => !day.done && !day.busy);
+      if (!day) return;
+      day.busy = true;
+      try {
+        while (!day.done && !failure) {
+          const query = new URLSearchParams(filters);
+          query.set('id', id);
+          query.set('cutoff', scan.cutoff);
+          query.set('day', day.day);
+          query.set('shopVersion', scan.detail.shopVersion);
+          if (day.after != null) query.set('after', day.after);
+          const page = await fetchPurchasePage(query);
+          mergePurchasePage(scan, page);
+          day.after = page.next;
+          day.done = page.next == null;
+          update();
+        }
+      } catch (error) {
+        failure ??= error;
+      } finally {
+        day.busy = false;
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: 3 }, nextDay));
+  if (failure) throw failure;
+  return finishPurchaseScan(scan);
+}
+
+async function heroReport(facts) {
+  if (!purchaseScan) {
+    const detail = await fetchStats('stats-detail.json?' + params);
+    purchaseScan = startPurchaseScan(detail);
+  }
+  const { detail } = purchaseScan;
+  showProfile(detail.name, detail.icon, null, [...facts, detail.patch]);
+  const key = 'hero-purchases:' + params;
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(key));
+    if (stored?.through === detail.through && stored.from === detail.from && stored.shopVersion === detail.shopVersion) {
+      return stored;
+    }
+  } catch {
+    // Stats still work when storage is unavailable.
+  }
+  const report = await scanPurchasePages(purchaseScan);
+  try {
+    sessionStorage.setItem(key, JSON.stringify(report));
+  } catch {
+    // The calculated stats can still be displayed.
+  }
+  return report;
+}
+
 async function load() {
   const validKind = kind === 'hero' || kind === 'item';
   if (!validKind || !/^[1-9][0-9]{0,9}$/.test(id ?? '')) {
@@ -179,15 +341,15 @@ async function load() {
   retry.hidden = true;
   content.replaceChildren();
   try {
-    const response = await fetch('stats-detail.json?' + params);
-    const detail = await response.json();
-    if (!response.ok) throw new Error(detail.error || 'Stats are temporarily unavailable.');
     const facts = [windowNames[params.get('window') ?? '7d'], rankRangeLabel(params)];
-    if (kind === 'hero') renderHero(detail, facts);
-    else renderItem(detail, facts);
+    if (kind === 'hero') renderHero(await heroReport(facts), facts);
+    else renderItem(await fetchStats('stats-detail.json?' + params), facts);
     message(status, '');
   } catch (error) {
-    message(status, error instanceof SyntaxError ? 'Stats are temporarily unavailable.' : error.message);
+    const reason = error instanceof SyntaxError ? 'Stats are temporarily unavailable.' : error.message;
+    const progress = purchaseScan ? ` Analysis paused at ${number.format(purchaseScan.matchesScanned)} matches.` : '';
+    message(status, reason + progress);
+    retry.textContent = purchaseScan ? 'Resume analysis' : 'Retry';
     retry.hidden = false;
   }
 }

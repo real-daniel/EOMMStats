@@ -2,11 +2,13 @@ package com.eomm.backend.provider;
 
 import org.junit.jupiter.api.Test;
 
-import java.time.Instant;
 import java.util.Map;
 import java.util.stream.IntStream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DeadlockItemDetailsTest {
@@ -27,28 +29,35 @@ class DeadlockItemDetailsTest {
                 3L, item(3, "weapon", 2, 1600), 4L, item(4, "spirit", 3, 3200),
                 5L, item(5, "vitality", 4, 6400), 6L, item(6, "spirit", 4, 6400),
                 8L, item(8, "spirit", 2, 1600));
-        var window = new DeadlockStats.Window(Instant.EPOCH, Instant.EPOCH.plusSeconds(3600), null);
-        var report = DeadlockItemDetails.summarize(sample, 1, "Hero", null, window, shop);
+        var report = DeadlockItemDetails.summarize(sample, 1, shop);
 
         assertEquals(6, report.appearances());
         assertEquals(6, report.matchesScanned());
-        assertEquals(6, report.firstMatches());
-        assertEquals(6, report.spikeMatches().get("vitality"));
-        assertEquals(0, report.exactMatches().get("vitality"));
+        assertNull(report.next());
         assertEquals(1, report.firstTierFour().size());
-        assertEquals(5, report.firstTierFour().getFirst().item().id());
-        assertEquals(4, report.firstTierFour().getFirst().result().wins());
+        assertEquals(5, report.firstTierFour().getFirst().id());
+        assertArrayEquals(new long[]{6, 4, 600, 84000, 6}, report.firstTierFour().getFirst().totals());
         assertEquals(1, report.lanes().get(3000).size());
-        assertEquals(1, report.lanes().get(3000).getFirst().item().id());
-        assertTrue(report.lanes().get(6000).stream().noneMatch(row -> row.item().id() == 4));
+        assertEquals(1, report.lanes().get(3000).getFirst().id());
+        assertTrue(report.lanes().get(6000).stream().noneMatch(row -> row.id() == 4));
         var weaponSpike = report.spikes().get("weapon").getFirst();
         assertEquals(4800, weaponSpike.investment());
-        assertEquals(30, weaponSpike.result().buyTime());
-        assertEquals(2, weaponSpike.items().size());
-        assertEquals(52, report.spikes().get("spirit").getFirst().result().buyTime());
+        assertEquals(180, weaponSpike.totals()[2]);
+        assertEquals(2, weaponSpike.ids().size());
+        assertEquals(312, report.spikes().get("spirit").getFirst().totals()[2]);
         assertEquals(6400, report.spikes().get("vitality").getFirst().investment());
-        assertTrue(report.exactSpikes().get("vitality").isEmpty());
-        assertEquals(weaponSpike, report.exactSpikes().get("weapon").getFirst());
+    }
+
+    @Test
+    void returnsCursorOnlyForFullPagesAndRejectsNonAdvancingMatchIds() {
+        var matches = IntStream.rangeClosed(500, 1499)
+                .mapToObj(id -> ProviderJson.parse("{\"match_id\":" + id + "}")).toList();
+        var full = DeadlockItemDetails.summarize(matches, 1, Map.of());
+        assertEquals(1000, full.matchesScanned());
+        assertEquals(1499L, full.next());
+        assertEquals(0, full.appearances());
+        assertThrows(IllegalStateException.class, () ->
+                DeadlockItemDetails.summarize(matches.reversed(), 1, Map.of()));
     }
 
     private static DeadlockItemDetails.ShopItem item(long id, String category, int tier, int cost) {

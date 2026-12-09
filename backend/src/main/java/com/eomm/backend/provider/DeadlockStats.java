@@ -79,12 +79,11 @@ public enum DeadlockStats {
         if (this == HEROES && filters.hero() != null) {
             throw new IllegalArgumentException("Hero selection is available for item stats.");
         }
-        Instant now = Instant.now();
-        Instant through = now.truncatedTo(ChronoUnit.HOURS);
+        Instant through = Instant.now().truncatedTo(ChronoUnit.HOURS);
         try {
             var heroCatalog = get(HERO_ASSETS, through);
             var itemCatalog = this == ITEMS ? get(ITEM_ASSETS, through) : null;
-            var window = window(filters, now, through);
+            var window = window(filters, through);
             Instant from = window.from();
             String patchTitle = window.patch();
             if (!from.isBefore(through)) {
@@ -123,10 +122,10 @@ public enum DeadlockStats {
         }
     }
 
-    static Window window(Filters filters, Instant now, Instant through)
+    static Window window(Filters filters, Instant through)
             throws IOException, InterruptedException, ExecutionException {
         if ("patch".equals(filters.window())) {
-            var patch = DeadlockPatches.latest(get(DeadlockPatches.PATH, through).get(), now);
+            var patch = DeadlockPatches.latest(get(DeadlockPatches.PATH, through).get(), through);
             return new Window(patch.publishedAt(), through, patch.title());
         }
         return new Window(through.minus(WINDOWS.get(filters.window()), ChronoUnit.DAYS), through, null);

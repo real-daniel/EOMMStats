@@ -55,7 +55,8 @@ final class PlayerLookupPreview {
             return PublishedBenchmark.loadRolling();
         }
         if ("hero-stats.json".equals(filename) || "item-stats.json".equals(filename)
-                || "hero-catalog.json".equals(filename) || "stats-detail.json".equals(filename)) {
+                || "hero-catalog.json".equals(filename) || "stats-detail.json".equals(filename)
+                || "hero-purchases.json".equals(filename)) {
             var headers = Map.of("content-type", "application/json; charset=utf-8", "cache-control", "no-store");
             try {
                 if ("hero-catalog.json".equals(filename)) {
@@ -67,6 +68,12 @@ final class PlayerLookupPreview {
                 if ("stats-detail.json".equals(filename)) {
                     return new AnalysisApiHandler.Response(200, headers, DeadlockItemDetails.load(filters,
                             query.path("kind").asText(null), query.path("id").asText(null)));
+                }
+                if ("hero-purchases.json".equals(filename)) {
+                    return new AnalysisApiHandler.Response(200, headers, DeadlockItemDetails.loadPurchases(filters,
+                            query.path("id").asText(null), query.path("cutoff").asText(null),
+                            query.path("day").asText(null), query.path("after").asText(null),
+                            query.path("shopVersion").asText(null)));
                 }
                 DeadlockStats stats = "hero-stats.json".equals(filename) ? DeadlockStats.HEROES : DeadlockStats.ITEMS;
                 return new AnalysisApiHandler.Response(200, headers, stats.load(filters));

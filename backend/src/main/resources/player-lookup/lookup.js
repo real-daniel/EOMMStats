@@ -430,7 +430,6 @@ function createStatsView(view, columnGroups) {
   scope.prepend(document.querySelector('#stats-sample-fields').content.cloneNode(true));
   const initial = new URLSearchParams(location.search);
   const windowField = scope.elements.namedItem('window');
-  if (view === 'hero-stats') windowField.add(new Option('All history', 'all'));
   if ([...windowField.options].some(option => option.value === initial.get('window'))) {
     windowField.value = initial.get('window');
   }

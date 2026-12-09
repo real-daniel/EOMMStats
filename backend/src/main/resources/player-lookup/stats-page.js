@@ -10,7 +10,7 @@ const retry = document.querySelector('#stats-detail-retry');
 const content = document.querySelector('#stats-detail-content');
 const back = document.querySelector('#stats-back');
 const windowNames = { '24h': 'Last 24 hours', '7d': 'Last 7 days', '14d': 'Last 14 days',
-  '30d': 'Last 30 days', patch: 'Current patch', all: 'All history' };
+  '30d': 'Last 30 days', patch: 'Current patch' };
 const filters = new URLSearchParams(params);
 filters.delete('kind');
 filters.delete('id');
@@ -66,7 +66,6 @@ function showProfile(name, icon, category, facts) {
 function itemEntry(item) {
   const cohort = new URLSearchParams(filters);
   if (kind === 'hero') cohort.set('hero', id);
-  if (cohort.get('window') === 'all') cohort.set('window', '7d');
   return statsEntry('item', item, cohort);
 }
 
@@ -75,28 +74,9 @@ function purchaseCells(result) {
     purchaseTime(result.buyTime), result.netWorth == null ? '—' : roundedNumber(result.netWorth)];
 }
 
-function renderHero(detail, facts, history) {
-  const appearances = number.format(detail.appearances) + ' analyzed appearances';
-  showProfile(detail.name, detail.icon, null, history ? facts : [...facts, detail.patch, appearances]);
-  if (history) {
-    const totals = history.overview;
-    const range = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
-      .formatRange(new Date(history.from), new Date(history.through));
-    const overview = reportCard('All-time ranked stats', element('span', range, 'small muted'));
-    if (totals) {
-      overview.results.append(statsMetrics([
-        ['Picks', number.format(totals.matches)], ['Win rate', displayRate(totals.winRate)],
-        ['Pick rate', displayRate(totals.pickRate)], ['Wins', number.format(totals.wins)],
-        ['Losses', number.format(totals.losses)],
-      ]));
-    } else {
-      overview.results.append(element('p', 'No recorded appearances in this rank range.', 'stats-empty muted'));
-    }
-    const sampled = element('header', undefined, 'stats-purchase-scope');
-    sampled.append(element('h2', 'Purchase stats'),
-      element('p', 'Last 7 days · ' + appearances, 'small muted'));
-    content.append(overview.panel, sampled);
-  }
+function renderHero(detail, facts) {
+  showProfile(detail.name, detail.icon, null, [...facts, detail.patch,
+    number.format(detail.appearances) + ' analyzed appearances']);
 
   const purchaseColumns = ['Item', 'Win rate', 'Matches', 'Avg. buy time', 'Avg. net worth'];
   const purchaseRows = buys => buys.map(row => [itemEntry(row.item), ...purchaseCells(row.result)]);
@@ -154,28 +134,24 @@ function renderHero(detail, facts, history) {
   content.append(lane.panel, first.panel, spikes.panel, notes);
 }
 
-function statsMetrics(measures) {
-  const metrics = element('dl', undefined, 'surface stats-kpis');
-  for (const [label, value] of measures) {
-    const metric = element('div');
-    metric.append(element('dt', label, 'small muted'), element('dd', value));
-    metrics.append(metric);
-  }
-  return metrics;
-}
-
 function renderItem(detail, facts) {
   const { item, overview } = detail;
   const category = item.category && item.category[0].toUpperCase() + item.category.slice(1);
   showProfile(item.name, item.icon, item.category, [category, 'Tier ' + number.format(item.tier),
     number.format(item.cost) + ' souls', ...facts, detail.selectedHero && detail.selectedHero + ' filter']);
   if (overview) {
-    content.append(statsMetrics([
+    const metrics = element('dl', undefined, 'surface stats-kpis');
+    for (const [label, value] of [
       ['Buyer matches', number.format(overview.matches)], ['Win rate', displayRate(overview.winRate)],
       ['Purchase rate', displayRate(overview.purchaseRate)],
       ['Avg. buy time', overview.buyTime == null ? '—' : purchaseTime(overview.buyTime)],
       ['Sell rate', displayRate(overview.sellRate)],
-    ]));
+    ]) {
+      const metric = element('div');
+      metric.append(element('dt', label, 'small muted'), element('dd', value));
+      metrics.append(metric);
+    }
+    content.append(metrics);
   }
 
   const sections = element('div', undefined, 'stats-item-grid');
@@ -207,7 +183,7 @@ async function load() {
     const detail = await response.json();
     if (!response.ok) throw new Error(detail.error || 'Stats are temporarily unavailable.');
     const facts = [windowNames[params.get('window') ?? '7d'], rankRangeLabel(params)];
-    if (kind === 'hero') renderHero(detail.purchases ?? detail, facts, detail.purchases ? detail : null);
+    if (kind === 'hero') renderHero(detail, facts);
     else renderItem(detail, facts);
     message(status, '');
   } catch (error) {

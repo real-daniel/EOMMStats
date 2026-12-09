@@ -385,9 +385,6 @@ tbody tr:hover { background: var(--raised); }
 .stats-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); margin: 0; }
 .stats-kpis > div { padding: 0.85rem 1rem; text-align: center; }
 .stats-kpis dd { font-size: 1.25rem; font-weight: 700; }
-.stats-report-results > .stats-kpis { border: 0; border-top: 1px solid var(--border); }
-.stats-purchase-scope { padding: 0.3rem 0.2rem 0; }
-.stats-purchase-scope p { margin-top: 0.2rem; }
 .outcome-win { color: var(--positive); font-weight: 650; }
 .outcome-loss { color: var(--error); font-weight: 650; }
 .outcome-other { color: var(--muted); }

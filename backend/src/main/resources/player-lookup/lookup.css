@@ -173,16 +173,17 @@ tbody tr:hover { background: var(--raised); }
 .data-table :is(th, td):not(:first-child) { text-align: right; }
 .data-table td { white-space: nowrap; }
 .asset-label { display: inline-flex; align-items: center; gap: 0.55rem; vertical-align: middle; white-space: nowrap; }
-.asset-image { display: block; width: 1.9rem; height: 1.9rem; flex: none; object-fit: contain; }
+.asset-image, .asset-item { display: block; width: 1.9rem; height: 1.9rem; flex: none; }
+.asset-image { object-fit: contain; }
 .asset-missing { visibility: hidden; }
 .asset-hero { object-fit: cover; background: var(--raised); border: 1px solid var(--border); border-radius: 5px; }
 .asset-item { padding: 2px; background: var(--raised); border: 1px solid var(--border); border-radius: 5px; }
+.asset-item .asset-item-art { width: 100%; height: 100%; }
 [data-category="weapon"] .asset-item { background: #372d1f; border-color: #695134; }
 [data-category="vitality"] .asset-item { background: #24352c; border-color: #46664f; }
 [data-category="spirit"] .asset-item { background: #342940; border-color: #5c4870; }
 .asset-rank { width: 1.55rem; height: 1.55rem; }
-.rank-heading .asset-rank, .rank-endpoints .asset-rank { width: 1.1rem; height: 1.1rem; }
-.rank-heading .asset-label, .rank-endpoints .asset-label { gap: 0.3rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 .hero-picker { display: inline-flex; align-items: center; gap: 0.4rem; }
 .hero-picker select { min-width: 0; max-width: 100%; }
 .cell-detail { display: block; font-size: 0.74rem; color: var(--muted); }
@@ -217,8 +218,10 @@ tbody tr:hover { background: var(--raised); }
 .stats-sample { border-bottom: 1px solid var(--border); }
 .stats-rank { flex: 1 1 min(17rem, 100%); max-width: 28rem; align-self: center; min-width: 0; }
 .rank-heading, .rank-endpoints { display: flex; align-items: center; gap: 0.55rem; }
-.rank-heading { justify-content: space-between; font-size: 0.875rem; }
-.rank-selection { margin-left: auto; }
+.rank-heading { justify-content: space-between; flex-wrap: wrap; gap: 0.15rem 0.35rem; font-size: 0.875rem; }
+.rank-selection { display: inline-flex; align-items: center; gap: 0.17rem; margin-left: auto; white-space: nowrap; }
+.rank-selection .asset-rank { width: 1rem; height: 1rem; }
+.rank-selection .asset-label { gap: 0.2rem; }
 .rank-reset { min-height: 1.5rem; padding: 0 0.25rem; background: transparent; color: var(--accent); font-size: 0.8rem; }
 .rank-reset:hover { background: var(--raised); }
 .rank-reset:disabled { cursor: default; color: var(--muted); }
@@ -358,4 +361,5 @@ footer { margin-top: 2rem; padding: 0.85rem 0 1.75rem; border-top: 1px solid var
   .views { column-gap: 0.3rem; font-size: 0.75rem; }
   .stats-tabs { padding-inline: 0.35rem; }
   .stats-tabs button { padding-inline: 0.35rem; font-size: 0.78rem; }
+  .rank-selection { font-size: 0.8rem; }
 }

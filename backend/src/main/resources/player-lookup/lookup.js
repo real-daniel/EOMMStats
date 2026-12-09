@@ -92,11 +92,22 @@ function assetImage(url, type) {
 }
 
 function assetLabel(label, url, type, category) {
-  const image = assetImage(url, type);
-  if (!image) return label;
+  const image = assetImage(url, type === 'item' ? 'item-art' : type);
+  if (!image && !category) return label;
   const content = element('span', undefined, 'asset-label');
-  if (category) content.dataset.category = category;
-  content.append(image, element('span', label));
+  if (type === 'item') {
+    const frame = element('span', undefined, 'asset-item');
+    if (image) frame.append(image);
+    content.append(frame, element('span', label));
+    if (category) {
+      const categoryName = category.charAt(0).toUpperCase() + category.slice(1);
+      content.dataset.category = category;
+      frame.title = categoryName;
+      content.append(element('span', ', ' + categoryName, 'visually-hidden'));
+    }
+  } else {
+    content.append(image, element('span', label));
+  }
   return content;
 }
 
@@ -452,8 +463,6 @@ function bindRankRange(scope) {
   const selection = scope.querySelector('.rank-selection');
   const track = slider.querySelector('.rank-track');
   const rangeEnd = lobbyRanks.length;
-  scope.querySelector('.rank-endpoints').replaceChildren(
-    assetLabel(lobbyRanks[0], rankIcon(1), 'rank'), assetLabel(lobbyRanks.at(-1), rankIcon(rangeEnd), 'rank'));
 
   function update() {
     const low = minimum.valueAsNumber;
@@ -468,8 +477,12 @@ function bindRankRange(scope) {
     minimum.setAttribute('aria-valuemax', String(high));
     maximum.setAttribute('aria-valuetext', highName);
     maximum.setAttribute('aria-valuemin', String(low));
-    selection.replaceChildren(full ? 'All ranks' : low === high
-      ? assetLabel(lowName, rankIcon(low), 'rank') : `${lowName}–${highName}`);
+    if (full) {
+      selection.textContent = 'All ranks';
+    } else {
+      selection.replaceChildren(assetLabel(lowName, rankIcon(low), 'rank'));
+      if (low !== high) selection.append('–', assetLabel(highName, rankIcon(high), 'rank'));
+    }
     reset.disabled = full;
   }
 
@@ -552,13 +565,16 @@ function createStatsView(view, columnGroups) {
       const order = typeof first === 'number' ? first - second : names.compare(first, second);
       return (descending ? -order : order) || names.compare(a.name, b.name);
     });
-    statsStatus.textContent = rows.length
-      ? `${number.format(rows.length)} of ${number.format(data.rows.length)} shown`
-      : data.rows.length ? 'No results match your filters.' : 'No results for this sample.';
     if (!rows.length) {
+      statsStatus.textContent = data.rows.length ? 'No results match your filters.' : 'No results for this sample.';
       output.replaceChildren();
       return;
     }
+    const kind = view === 'hero-stats' ? (rows.length === 1 ? 'hero' : 'heroes')
+      : (rows.length === 1 ? 'item' : 'items');
+    const shown = number.format(rows.length);
+    statsStatus.textContent = rows.length === data.rows.length ? `${shown} ${kind}`
+      : `${shown} of ${number.format(data.rows.length)} shown`;
     const type = view === 'hero-stats' ? 'hero' : 'item';
     const table = dataTable(title, columns.map(([, label]) => label), rows.map(row =>
       columns.map(([key, , format]) => {
@@ -579,7 +595,7 @@ function createStatsView(view, columnGroups) {
         control.append(arrow);
       }
       control.addEventListener('click', () => {
-        descending = key === sortKey ? !descending : key !== 'name' && key !== 'category';
+        descending = key === sortKey ? !descending : key !== 'name';
         sortKey = key;
         render(index);
       });
@@ -1060,7 +1076,6 @@ statViews.set('hero-stats', createStatsView('hero-stats', {
 }));
 statViews.set('item-stats', createStatsView('item-stats', { overview: [
   ['name', 'Item', value => value],
-  ['category', 'Category', value => value.charAt(0).toUpperCase() + value.slice(1)],
   ['tier', 'Tier', value => number.format(value)],
   ['cost', 'Cost (souls)', value => number.format(value)],
   ['matches', 'Buyer matches', value => number.format(value)],

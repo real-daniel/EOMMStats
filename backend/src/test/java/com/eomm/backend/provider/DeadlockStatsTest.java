@@ -11,6 +11,20 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class DeadlockStatsTest {
     @Test
+    void allHistoryStartsAtRankedLaunchAndKeepsTheSelectedRanks() throws Exception {
+        var filters = DeadlockStats.Filters.parse("all", "3", "9", null);
+        var through = Instant.parse("2026-12-09T06:00:00Z");
+        var window = DeadlockStats.window(filters, through, through);
+
+        assertEquals(Instant.parse("2024-10-15T20:00:00Z"), window.from());
+        assertEquals(through, window.through());
+        assertEquals("?game_mode=normal&match_mode=ranked&min_unix_timestamp=1729022400"
+                        + "&max_unix_timestamp=" + (through.getEpochSecond() - 1)
+                        + "&min_average_badge=31&max_average_badge=96",
+                filters.query(window.from(), window.through()));
+    }
+
+    @Test
     void heroPickRateUsesEligibleRankedMatchesAndWinRateUsesScoredPicks() {
         var stats = ProviderJson.array(ProviderJson.parse("""
                 [

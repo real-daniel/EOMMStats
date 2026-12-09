@@ -47,12 +47,17 @@ public final class DeadlockItemDetails {
             throw new IllegalArgumentException("Choose a valid hero or item.");
         }
         long id = Long.parseLong(identifier);
+        boolean history = "all".equals(filters.window());
+        if (history && "item".equals(kind)) {
+            throw new IllegalArgumentException("All history is available for hero stats.");
+        }
         Instant now = Instant.now();
         Instant through = now.truncatedTo(ChronoUnit.HOURS);
         try {
             var heroCatalog = get(HERO_ASSETS, through);
             var itemCatalog = get(ITEM_ASSETS, through);
-            var sample = window(filters, now, through);
+            var sampleFilters = history ? new Filters("7d", filters.minRank(), filters.maxRank(), null) : filters;
+            var sample = window(sampleFilters, now, through);
             var heroes = catalog(heroCatalog.get());
             var items = catalog(itemCatalog.get());
             if ("hero".equals(kind)) {
@@ -60,7 +65,16 @@ public final class DeadlockItemDetails {
                 if (hero == null) {
                     throw new IllegalArgumentException("Hero details are unavailable.");
                 }
-                return JSON.writeValueAsString(heroBuilds(filters, sample, id, hero, items).get());
+                var builds = heroBuilds(sampleFilters, sample, id, hero, items);
+                if (history) {
+                    var fullWindow = window(filters, now, through);
+                    var historicRows = get("v1/analytics/hero-stats" + filters.query(fullWindow.from(), through), through);
+                    var overview = heroes(historicRows.get(), heroes).stream()
+                            .filter(row -> row.id() == id).findFirst().orElse(null);
+                    return JSON.writeValueAsString(new HeroHistory(fullWindow.from().toString(), through.toString(),
+                            overview, builds.get()));
+                }
+                return JSON.writeValueAsString(builds.get());
             }
             var item = items.get(id);
             if (item == null) {
@@ -352,6 +366,7 @@ public final class DeadlockItemDetails {
                       Map<Integer, List<BuyRow>> lanes, Map<String, List<SpikeRow>> spikes,
                       Map<String, List<SpikeRow>> exactSpikes, Map<String, Integer> spikeMatches,
                       Map<String, Integer> exactMatches) {}
+    record HeroHistory(String from, String through, Hero overview, HeroDetail purchases) {}
     record NetWorthBand(int from, long matches, long wins, long losses, double buyTime) {}
     record ItemDetail(ShopItem item, String selectedHero, Item overview, List<Hero> byHero, List<NetWorthBand> netWorth) {}
 }

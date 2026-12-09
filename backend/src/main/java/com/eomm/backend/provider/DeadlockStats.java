@@ -40,14 +40,15 @@ public enum DeadlockStats {
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     private static final JsonMapper JSON = new JsonMapper();
     private static final Map<String, Integer> WINDOWS = Map.of("24h", 1, "7d", 7, "14d", 14, "30d", 30);
+    private static final Instant RANKED_LAUNCH = Instant.parse("2024-10-15T20:00:00Z");
     private static final int RANKED_PLAYERS_PER_MATCH = 12;
     private static final LinkedHashMap<String, CachedData> CACHE = new LinkedHashMap<>(32, 0.75f, true);
 
     public record Filters(String window, Integer minRank, Integer maxRank, Integer hero) {
         public static Filters parse(String window, String minimum, String maximum, String hero) {
             String selected = window == null ? "7d" : window;
-            if (!WINDOWS.containsKey(selected) && !"patch".equals(selected)) {
-                throw new IllegalArgumentException("Choose 24h, 7d, 14d, 30d, or patch.");
+            if (!WINDOWS.containsKey(selected) && !"patch".equals(selected) && !"all".equals(selected)) {
+                throw new IllegalArgumentException("Choose 24h, 7d, 14d, 30d, patch, or all.");
             }
             Integer low = selection(minimum, 11, "Minimum rank");
             Integer high = selection(maximum, 11, "Maximum rank");
@@ -76,6 +77,9 @@ public enum DeadlockStats {
     }
 
     public String load(Filters filters) throws IOException {
+        if (this == ITEMS && "all".equals(filters.window())) {
+            throw new IllegalArgumentException("All history is available for hero stats.");
+        }
         if (this == HEROES && filters.hero() != null) {
             throw new IllegalArgumentException("Hero selection is available for item stats.");
         }
@@ -125,6 +129,9 @@ public enum DeadlockStats {
 
     static Window window(Filters filters, Instant now, Instant through)
             throws IOException, InterruptedException, ExecutionException {
+        if ("all".equals(filters.window())) {
+            return new Window(RANKED_LAUNCH, through, null);
+        }
         if ("patch".equals(filters.window())) {
             var patch = DeadlockPatches.latest(get(DeadlockPatches.PATH, through).get(), now);
             return new Window(patch.publishedAt(), through, patch.title());

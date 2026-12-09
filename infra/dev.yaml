@@ -188,6 +188,7 @@ Resources:
                   - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/latest/benchmark.json'
                   - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/rolling/snapshots/latest.json'
                   - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/rolling/archive/index-v1.json.gz'
+                  - !Sub '${MatchData.Arn}/cohorts/deadlock/ranked/rolling/hours/v1/purchases/*'
         - !If
           - LookupPreviewEnabled
           - PolicyName: RequestRankedSampleRefresh

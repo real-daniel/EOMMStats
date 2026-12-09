@@ -25,7 +25,7 @@ import static com.eomm.backend.provider.DeadlockStats.*;
 public final class DeadlockItemDetails {
     private static final JsonMapper JSON = new JsonMapper();
     private static final String CLIENT_VERSIONS = "v1/assets/client-versions";
-    private static final int PAGE_SIZE = 1000;
+    static final int PAGE_SIZE = 1000;
     private static final int MIN_BUYS = 5;
     private static final int MIN_HERO_BUYS = 20;
     private static final int INVESTMENT_SPIKE = 4800;
@@ -37,7 +37,8 @@ public final class DeadlockItemDetails {
 
     private DeadlockItemDetails() {}
 
-    public static String load(Filters filters, String kind, String identifier) throws IOException {
+    public static String load(HeroPurchaseArchive.Reader archive, Filters filters, String kind, String identifier)
+            throws IOException {
         if (!"hero".equals(kind) && !"item".equals(kind)) {
             throw new IllegalArgumentException("Choose hero or item details.");
         }
@@ -59,9 +60,21 @@ public final class DeadlockItemDetails {
                 if (hero == null) {
                     throw new IllegalArgumentException("Hero details are unavailable.");
                 }
+                var shop = shop(items);
+                if (archive != null) {
+                    var coverage = archive.progress(HeroPurchaseArchive.progressKey(HeroPurchaseArchive.shopKey(shop)));
+                    if (coverage != null && coverage.through() >= through.minus(3, ChronoUnit.HOURS).getEpochSecond()
+                            && coverage.through() <= through.getEpochSecond()) {
+                        var saved = window(filters, Instant.ofEpochSecond(coverage.through()));
+                        if (coverage.from() <= saved.from().getEpochSecond()
+                                && java.util.Objects.equals(saved.patch(), sample.patch())) {
+                            sample = saved;
+                        }
+                    }
+                }
                 return JSON.writeValueAsString(new HeroDetail(hero.path("name").asText(), heroIcon(hero),
                         sample.from().toString(), sample.through().toString(), sample.patch(), MIN_BUYS,
-                        LANE_LIMITS, shopVersion, shop(items)));
+                        LANE_LIMITS, shopVersion, shop));
             }
             var item = items.get(id);
             if (item == null) {
@@ -76,7 +89,7 @@ public final class DeadlockItemDetails {
         }
     }
 
-    public static String loadPurchases(Filters filters, String hero, String cutoffValue,
+    public static String loadPurchases(HeroPurchaseArchive.Reader archive, Filters filters, String hero, String cutoffValue,
                                        String dayValue, String cursorValue, String versionValue) throws IOException {
         int id = (int) positiveInteger(hero, 255, "hero");
         long cutoff = positiveInteger(cutoffValue, Long.MAX_VALUE / 2, "report time");
@@ -97,6 +110,16 @@ public final class DeadlockItemDetails {
             long end = Math.min(day + 86400, cutoff);
             if (start >= end) {
                 throw new IllegalArgumentException("Choose a day in the reporting window.");
+            }
+            if (after == 0 && archive != null) {
+                var shop = loadShop(version, hour);
+                var saved = archive.read(HeroPurchaseArchive.dayKey(HeroPurchaseArchive.shopKey(shop), day, id));
+                if (saved != null) {
+                    var combined = HeroPurchaseArchive.select(saved, start, end, filters, shop);
+                    if (combined != null) {
+                        return JSON.writeValueAsString(combined);
+                    }
+                }
             }
             var key = new PageKey(start, end, filters.minRank(), filters.maxRank(), id, after, version);
             return JSON.writeValueAsString(purchasePage(filters, key, hour).get());
@@ -126,11 +149,15 @@ public final class DeadlockItemDetails {
         return shop;
     }
 
-    private static long currentShopVersion(Instant hour) throws IOException, ExecutionException, InterruptedException {
+    static long currentShopVersion(Instant hour) throws IOException, ExecutionException, InterruptedException {
         var versions = get(CLIENT_VERSIONS, hour).get();
         long latest = versions.path(versions.size() - 1).asLong();
         if (latest <= 0) throw new IOException(UNAVAILABLE);
         return latest;
+    }
+
+    static Map<Long, ShopItem> loadShop(long version, Instant hour) throws InterruptedException, ExecutionException {
+        return shop(catalog(get(versionedShop(version), hour).get()));
     }
 
     private static String versionedShop(long version) {
@@ -144,11 +171,7 @@ public final class DeadlockItemDetails {
         }
         var page = get(versionedShop(key.shopVersion()), hour).thenCompose(items -> {
             var totals = new HeroSample(key.hero(), shop(catalog(items)));
-            String path = "v1/matches/metadata"
-                    + filters.query(Instant.ofEpochSecond(key.start()), Instant.ofEpochSecond(key.end()))
-                    + "&hero_ids=" + key.hero() + "&include_info=true&include_player_info=false&include_player_items=true"
-                    + "&order_by=match_id&order_direction=asc&limit=" + PAGE_SIZE
-                    + (key.after() == 0 ? "" : "&min_match_id=" + (key.after() + 1));
+            String path = matchPagePath(filters, key.start(), key.end(), key.hero(), key.after());
             return streamMatches(path, totals::accept).orTimeout(11, TimeUnit.SECONDS)
                     .thenApply(ignored -> totals.page(key.after()));
         });
@@ -159,13 +182,21 @@ public final class DeadlockItemDetails {
         return page;
     }
 
+    static String matchPagePath(Filters filters, long start, long end, long hero, long after) {
+        return "v1/matches/metadata" + filters.query(Instant.ofEpochSecond(start), Instant.ofEpochSecond(end))
+                + (hero == 0 ? "" : "&hero_ids=" + hero)
+                + "&include_info=true&include_player_info=false&include_player_items=true"
+                + "&order_by=match_id&order_direction=asc&limit=" + PAGE_SIZE
+                + (after == 0 ? "" : "&min_match_id=" + (after + 1));
+    }
+
     static PurchasePage summarize(List<JsonNode> matches, long hero, Map<Long, ShopItem> shop) {
         var totals = new HeroSample(hero, shop);
         matches.forEach(totals::accept);
         return totals.page(0);
     }
 
-    private static final class HeroSample {
+    static final class HeroSample {
         private final long hero;
         private final Map<Long, ShopItem> shop;
         private final Map<ShopItem, Totals> first = new HashMap<>();
@@ -190,39 +221,66 @@ public final class DeadlockItemDetails {
             lastMatch = id;
             matchesScanned++;
             String winner = match.path("winning_team").asText();
-            if (!team(winner) || match.path("not_scored").asBoolean()) {
-                return;
-            }
-            for (JsonNode player : match.path("players")) {
-                String side = player.path("team").asText();
-                if (player.path("hero_id").asLong() != hero || !team(side) || !player.path("items").isArray()) {
-                    continue;
-                }
-                var buys = purchases(player.path("items"), shop);
-                if (buys.isEmpty()) {
-                    continue;
-                }
-                appearances++;
-                boolean won = side.equals(winner);
-                buys.stream().filter(buy -> !buy.corrupted() && buy.item().tier() == 4).findFirst()
-                        .ifPresent(buy -> add(first, buy.item(), buy, won));
-                lanes.forEach((limit, totals) -> {
-                    var included = new HashSet<ShopItem>();
-                    for (var buy : buys) {
-                        if (!buy.corrupted() && buy.netWorth() != null && buy.netWorth() < limit
-                                && included.add(buy.item())) {
-                            add(totals, buy.item(), buy, won);
-                        }
+            if (team(winner) && !match.path("not_scored").asBoolean()) {
+                for (JsonNode player : match.path("players")) {
+                    if (player.path("hero_id").asLong() == hero) {
+                        acceptPlayer(player, winner);
                     }
-                });
-                summarizeSpikes(buys, won, spikes);
+                }
             }
+        }
+
+        void acceptPlayer(JsonNode player, String winner) {
+            String side = player.path("team").asText();
+            if (!team(side) || !player.path("items").isArray()) return;
+            var buys = purchases(player.path("items"), shop);
+            if (buys.isEmpty()) return;
+            appearances++;
+            boolean won = side.equals(winner);
+            buys.stream().filter(buy -> !buy.corrupted() && buy.item().tier() == 4).findFirst()
+                    .ifPresent(buy -> add(first, buy.item(), buy, won));
+            lanes.forEach((limit, totals) -> {
+                var included = new HashSet<ShopItem>();
+                for (var buy : buys) {
+                    if (!buy.corrupted() && buy.netWorth() != null && buy.netWorth() < limit
+                            && included.add(buy.item())) {
+                        add(totals, buy.item(), buy, won);
+                    }
+                }
+            });
+            summarizeSpikes(buys, won, spikes);
+        }
+
+        void countMatch(long id) {
+            if (lastMatch != id) {
+                lastMatch = id;
+                matchesScanned++;
+            }
+        }
+
+        void merge(PurchasePage page) {
+            matchesScanned += page.matchesScanned();
+            appearances += page.appearances();
+            mergeBuyTotals(first, page.firstTierFour());
+            page.lanes().forEach((cutoff, rows) -> mergeBuyTotals(lanes.get(cutoff), rows));
+            page.spikes().forEach((category, rows) -> rows.forEach(row -> {
+                var items = row.ids().stream().map(shop::get).toList();
+                spikes.get(category).computeIfAbsent(items, ignored -> new Totals()).merge(row.totals());
+            }));
+        }
+
+        private void mergeBuyTotals(Map<ShopItem, Totals> target, List<BuyTotal> rows) {
+            rows.forEach(row -> target.computeIfAbsent(shop.get(row.id()), ignored -> new Totals()).merge(row.totals()));
         }
 
         PurchasePage page(long after) {
             if (matchesScanned > 0 && lastMatch <= after) {
                 throw new IllegalStateException("Match metadata cursor did not advance.");
             }
+            return report(matchesScanned == PAGE_SIZE ? lastMatch : null, false);
+        }
+
+        PurchasePage report(Long next, boolean prepared) {
             var laneRows = new LinkedHashMap<Integer, List<BuyTotal>>();
             lanes.forEach((limit, items) -> laneRows.put(limit, buyTotals(items)));
             var spikeRows = new LinkedHashMap<String, List<SpikeTotal>>();
@@ -230,8 +288,7 @@ public final class DeadlockItemDetails {
                     .map(entry -> new SpikeTotal(entry.getKey().stream().map(ShopItem::id).toList(),
                             investment(entry.getKey()), entry.getValue().values()))
                     .toList()));
-            return new PurchasePage(matchesScanned, appearances, matchesScanned == PAGE_SIZE ? lastMatch : null,
-                    buyTotals(first), laneRows, spikeRows);
+            return new PurchasePage(matchesScanned, appearances, next, buyTotals(first), laneRows, spikeRows, prepared);
         }
 
         private List<BuyTotal> buyTotals(Map<ShopItem, Totals> items) {
@@ -292,7 +349,7 @@ public final class DeadlockItemDetails {
         return items.stream().mapToInt(ShopItem::cost).sum();
     }
 
-    private static boolean team(String team) {
+    static boolean team(String team) {
         return "Team0".equals(team) || "Team1".equals(team);
     }
 
@@ -351,6 +408,14 @@ public final class DeadlockItemDetails {
             }
         }
 
+        void merge(long[] values) {
+            matches += values[0];
+            wins += values[1];
+            time += values[2];
+            netWorth += values[3];
+            netWorthSamples += values[4];
+        }
+
         long[] values() {
             return new long[]{matches, wins, time, netWorth, netWorthSamples};
         }
@@ -364,7 +429,7 @@ public final class DeadlockItemDetails {
     record HeroDetail(String name, String icon, String from, String through, String patch, int minimumMatches,
                       List<Integer> laneLimits, long shopVersion, Map<Long, ShopItem> shop) {}
     record PurchasePage(int matchesScanned, int appearances, Long next, List<BuyTotal> firstTierFour,
-                        Map<Integer, List<BuyTotal>> lanes, Map<String, List<SpikeTotal>> spikes) {}
+                        Map<Integer, List<BuyTotal>> lanes, Map<String, List<SpikeTotal>> spikes, boolean prepared) {}
     record NetWorthBand(int from, long matches, long wins, long losses, double buyTime) {}
     record ItemDetail(ShopItem item, String selectedHero, Item overview, List<Hero> byHero, List<NetWorthBand> netWorth) {}
 }

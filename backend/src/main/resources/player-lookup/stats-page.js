@@ -77,7 +77,10 @@ function purchaseCells(result) {
 }
 
 function renderHero(detail, facts) {
+  const through = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    .format(new Date(detail.through));
   showProfile(detail.name, detail.icon, null, [...facts, detail.patch,
+    'Data through ' + through,
     number.format(detail.appearances) + ' analyzed appearances']);
 
   const purchaseColumns = ['Item', 'Win rate', 'Matches', 'Avg. buy time', 'Avg. net worth'];
@@ -128,8 +131,11 @@ function renderHero(detail, facts) {
   refreshSpikes();
 
   const notes = element('details', undefined, 'method stats-method');
+  const coverage = detail.preparedDays === detail.days
+    ? 'Loaded from the background refresh.' : 'Dates awaiting the background refresh were fetched on demand.';
   notes.append(element('summary', 'Coverage and ranking'),
-    element('p', `Scanned ${number.format(detail.matchesScanned)} ranked matches returned for the selected dates and ranks. `
+    element('p', `Used ${number.format(detail.matchesScanned)} ranked matches for the selected dates and ranks. `
+      + coverage + ' '
       + `Rows need at least ${detail.minimumMatches} matches and are ranked by the lower confidence bound of their win rate. `
       + 'Investment uses current shop prices and the items held at the first crossing.'));
   content.append(lane.panel, first.panel, spikes.panel, notes);
@@ -229,6 +235,7 @@ function finishPurchaseScan(scan) {
 
   const report = {
     ...scan.detail, shop: undefined, matchesScanned: scan.matchesScanned, appearances: scan.appearances,
+    preparedDays: scan.days.filter(day => day.prepared).length, days: scan.days.length,
     firstMatches: sum([...scan.first.values()]), firstTierFour: buys(scan.first.values()),
     lanes: Object.fromEntries(Object.entries(scan.lanes).map(([limit, rows]) => [limit, buys(rows.values())])),
     spikes: {}, exactSpikes: {}, spikeMatches: {}, exactMatches: {},
@@ -269,7 +276,7 @@ async function scanPurchasePages(scan) {
   const update = () => {
     const complete = scan.days.filter(day => day.done).length;
     const nowScanned = number.format(scan.matchesScanned);
-    message(status, `Analyzing purchases · ${complete} of ${scan.days.length} UTC dates complete · ${nowScanned} matches scanned`);
+    message(status, `Loading purchase stats · ${complete} of ${scan.days.length} dates complete · ${nowScanned} matches`);
   };
   update();
 
@@ -290,6 +297,7 @@ async function scanPurchasePages(scan) {
           mergePurchasePage(scan, page);
           day.after = page.next;
           day.done = page.next == null;
+          day.prepared = page.prepared === true;
           update();
         }
       } catch (error) {
@@ -312,7 +320,7 @@ async function heroReport(facts) {
   }
   const { detail } = purchaseScan;
   showProfile(detail.name, detail.icon, null, [...facts, detail.patch]);
-  const key = 'hero-purchases:' + params;
+  const key = 'hero-purchases-v2:' + params;
   try {
     const stored = JSON.parse(sessionStorage.getItem(key));
     if (stored?.through === detail.through && stored.from === detail.from && stored.shopVersion === detail.shopVersion) {

@@ -1,7 +1,9 @@
 package com.eomm.backend.analyze;
 
+import com.eomm.backend.collect.HeroPurchaseWorker;
 import com.eomm.backend.provider.DeadlockItemDetails;
 import com.eomm.backend.provider.DeadlockStats;
+import com.eomm.backend.provider.HeroPurchaseArchive;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.io.IOException;
@@ -27,10 +29,14 @@ final class PlayerLookupPreview {
                     + " font-src 'self' https://fonts.gstatic.com/s/comicneue/";
 
     private final byte[] authDigest;
+    private final HeroPurchaseArchive.Reader purchases;
 
     PlayerLookupPreview(String authDigest) {
         this.authDigest = authDigest == null || authDigest.isBlank()
                 ? null : HexFormat.of().parseHex(authDigest);
+        var bucket = System.getenv("BENCHMARK_BUCKET");
+        purchases = bucket == null || bucket.isBlank() ? null
+                : HeroPurchaseWorker.withLiveFallback(HeroPurchaseWorker.archiveReader(PublishedBenchmark.s3(), bucket));
     }
 
     boolean authorizes(String authorization) {
@@ -66,11 +72,11 @@ final class PlayerLookupPreview {
                         query.path("minRank").asText(null), query.path("maxRank").asText(null),
                         query.path("hero").asText(null));
                 if ("stats-detail.json".equals(filename)) {
-                    return new AnalysisApiHandler.Response(200, headers, DeadlockItemDetails.load(filters,
+                    return new AnalysisApiHandler.Response(200, headers, DeadlockItemDetails.load(purchases, filters,
                             query.path("kind").asText(null), query.path("id").asText(null)));
                 }
                 if ("hero-purchases.json".equals(filename)) {
-                    return new AnalysisApiHandler.Response(200, headers, DeadlockItemDetails.loadPurchases(filters,
+                    return new AnalysisApiHandler.Response(200, headers, DeadlockItemDetails.loadPurchases(purchases, filters,
                             query.path("id").asText(null), query.path("cutoff").asText(null),
                             query.path("day").asText(null), query.path("after").asText(null),
                             query.path("shopVersion").asText(null)));

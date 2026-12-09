@@ -50,3 +50,41 @@ jobs:
           test -n "$bucket" && test "$bucket" != None
           java -Xmx5g -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar \
             com.eomm.backend.collect.DeadlockRollingCollector "$bucket"
+
+  hero-purchases:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: us-east-2
+      AWS_PAGER: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Build hero purchase collector
+        run: mvn --batch-mode --no-transfer-progress -DskipTests -f backend/pom.xml package
+      - name: Sign in to AWS with GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@a7f813323b74cca5ad725a7438839cc3654d731d # v6
+        with:
+          role-to-assume: ${{ vars.EOMM_DEV_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: eomm-purchases-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Refresh and backfill hero purchases
+        shell: bash
+        run: |
+          set -euo pipefail
+          bucket=$(aws cloudformation describe-stacks --stack-name eomm-dev \
+            --query "Stacks[0].Outputs[?OutputKey=='MatchDataBucket'].OutputValue | [0]" --output text)
+          test -n "$bucket" && test "$bucket" != None
+          java -Xmx5g -cp backend/target/eomm-backend-0.1.0-SNAPSHOT.jar \
+            com.eomm.backend.collect.HeroPurchaseWorker "$bucket" 48

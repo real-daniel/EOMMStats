@@ -1,8 +1,10 @@
 package com.eomm.backend.web;
 
 import com.eomm.backend.analyze.AnalysisApiHandler;
+import com.eomm.backend.collect.HeroPurchaseWorker;
 import com.eomm.backend.provider.DeadlockItemDetails;
 import com.eomm.backend.provider.DeadlockStats;
+import com.eomm.backend.provider.HeroPurchaseArchive;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpExchange;
@@ -28,9 +30,13 @@ public final class PlayerLookupApp {
     private static final JsonMapper JSON = new JsonMapper();
     private final AnalysisApiHandler api = new AnalysisApiHandler();
     private final Path benchmarkFile;
+    private final HeroPurchaseArchive.Reader purchases;
 
     private PlayerLookupApp(Path benchmarkFile) {
         this.benchmarkFile = benchmarkFile;
+        var archive = System.getenv("HERO_PURCHASE_ARCHIVE_DIR");
+        purchases = archive == null || archive.isBlank() ? null
+                : HeroPurchaseWorker.withLiveFallback(HeroPurchaseWorker.directoryReader(Path.of(archive)));
     }
 
     public static void main(String[] args) throws IOException {
@@ -64,7 +70,7 @@ public final class PlayerLookupApp {
         }
     }
 
-    private static void serveStats(HttpExchange exchange, String path) throws IOException {
+    private void serveStats(HttpExchange exchange, String path) throws IOException {
         if (!methodAllowed(exchange, "GET")) {
             return;
         }
@@ -77,9 +83,9 @@ public final class PlayerLookupApp {
                 var filters = DeadlockStats.Filters.parse(query.get("window"), query.get("minRank"),
                         query.get("maxRank"), query.get("hero"));
                 if ("/stats-detail.json".equals(path)) {
-                    body = DeadlockItemDetails.load(filters, query.get("kind"), query.get("id"));
+                    body = DeadlockItemDetails.load(purchases, filters, query.get("kind"), query.get("id"));
                 } else if ("/hero-purchases.json".equals(path)) {
-                    body = DeadlockItemDetails.loadPurchases(filters, query.get("id"), query.get("cutoff"),
+                    body = DeadlockItemDetails.loadPurchases(purchases, filters, query.get("id"), query.get("cutoff"),
                             query.get("day"), query.get("after"), query.get("shopVersion"));
                 } else {
                     var stats = "/hero-stats.json".equals(path) ? DeadlockStats.HEROES : DeadlockStats.ITEMS;

@@ -38,6 +38,10 @@ The Maven build runs provider, analyzer, and HTTP adapter tests. The packaged JA
 
 The [`eomm-ci` template](../infra/github-deploy.yaml) defines a private artifact bucket and an AWS role that trusts GitHub Actions from this repository's `main` branch. The [`eomm-dev` template](../infra/dev.yaml) defines the IAM-authenticated `/health` and `/analyses/{type}` routes. Both stacks use `us-east-2`.
 
+The hourly **Refresh rolling ranked analyses** workflow also prepares hero purchase totals. It fetches each ranked match page once for all heroes, refreshes the latest three completed hours for late records, and fills missing hours in the background. It backfills 30 days or the current patch, whichever starts earlier. The archive stores aggregate totals by hero, UTC day, and lobby badge. The detail page reads saved dates and fetches missing dates on demand.
+
+Apply the analysis role's purchase archive read permission from [`infra/dev.yaml`](../infra/dev.yaml) before using the saved data in development. The scheduled writer uses the existing GitHub role on `main`. After merging, run **Refresh rolling ranked analyses** to start the backfill without waiting for the next scheduled run.
+
 To release backend code, open the repository's **Actions** tab, select **Deploy EOMM dev**, and choose **Run workflow** on `main`. The workflow builds the JAR, uploads it to a unique S3 key, reviews a CloudFormation code-only change set, and tests the deployed streak endpoint. Its AWS role comes from the GitHub repository variable `EOMM_DEV_DEPLOY_ROLE_ARN`, which holds the `GitHubDeployRoleArn` output from `eomm-ci`. Changes to the infrastructure template are applied separately with a CloudFormation change set.
 
 ## Analysis API

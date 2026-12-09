@@ -445,6 +445,11 @@ function createStatsView(view, columnGroups) {
   const search = panel.querySelector('.stats-search');
   const category = panel.querySelector('.stats-category');
   const tier = panel.querySelector('.stats-tier');
+  const duration = panel.querySelector('.stats-duration');
+  if (duration) {
+    duration.replaceChildren(...scalingBands.map(band => new Option(durationLabel(band), band)));
+    duration.value = scalingBands.includes(initial.get('duration')) ? initial.get('duration') : '30';
+  }
   const tabs = [...panel.querySelectorAll('[role="tab"]')];
   const statsStatus = panel.querySelector('.stats-status');
   const retry = panel.querySelector('.stats-retry');
@@ -456,6 +461,7 @@ function createStatsView(view, columnGroups) {
   if (high < lobbyRanks.length && high >= low && low >= 1) applied.set('maxRank', high);
   if (hero && /^[1-9][0-9]{0,2}$/.test(initial.get('hero') ?? '')) applied.set('hero', initial.get('hero'));
   let data;
+  let loadedKey;
   let heroOptions = [];
   let request;
   let metrics = 'overview';
@@ -492,9 +498,14 @@ function createStatsView(view, columnGroups) {
     statsStatus.textContent = rows.length === data.rows.length ? `${shown} ${kind}`
       : `${shown} of ${number.format(data.rows.length)} shown`;
     const type = view === 'hero-stats' ? 'hero' : 'item';
+    const linkFilters = new URLSearchParams(applied);
+    if (metrics === 'scaling') {
+      linkFilters.set('tab', 'scaling');
+      linkFilters.set('duration', duration.value);
+    }
     const table = dataTable(title, columns.map(([, label]) => label), rows.map(row =>
       columns.map(([key, , format]) => {
-        if (key === 'name') return statsEntry(type, row, applied);
+        if (key === 'name') return statsEntry(type, row, linkFilters);
         return row[key] == null || row[key] === '' ? '—' : format(row[key]);
       })));
     table.tabIndex = 0;
@@ -522,9 +533,15 @@ function createStatsView(view, columnGroups) {
   }
 
   async function load(next = applied) {
-    const unchanged = String(next) === String(applied);
+    const scaling = metrics === 'scaling';
+    const query = new URLSearchParams(next);
+    if (scaling) query.set('duration', duration.value);
+    const endpoint = scaling ? 'hero-scaling' : view;
+    const key = endpoint + '.json?' + query;
+    const unchanged = key === loadedKey;
     if (unchanged && (request || (data && Date.now() < Date.parse(data.through) + 3600000))) return;
     applied = next;
+    loadedKey = key;
     request?.abort();
     const current = new AbortController();
     request = current;
@@ -534,7 +551,7 @@ function createStatsView(view, columnGroups) {
     retry.hidden = true;
     statsStatus.textContent = 'Loading ranked stats…';
     try {
-      const response = await fetch(view + '.json?' + applied, { signal: current.signal });
+      const response = await fetch(key, { signal: current.signal });
       const snapshot = await response.json();
       if (current.signal.aborted) return;
       if (!response.ok) throw new Error(snapshot.error ?? 'Stats request failed');
@@ -549,8 +566,8 @@ function createStatsView(view, columnGroups) {
         updateHeroPicker();
       }
       data = snapshot;
-      const sample = `${number.format(data.appearances)} player appearances`;
-      const selectedHero = snapshot.heroes.find(entry => String(entry.id) === applied.get('hero'));
+      const sample = `${number.format(data.appearances)} ${scaling ? 'scored appearances' : 'player appearances'}`;
+      const selectedHero = snapshot.heroes?.find(entry => String(entry.id) === applied.get('hero'));
       message(windowLabel, [snapshot.patch, range, rankRangeLabel(applied), selectedHero?.name, sample]
         .filter(Boolean).join(' · '));
       render();
@@ -578,40 +595,27 @@ function createStatsView(view, columnGroups) {
     omitFullRankRange(params);
     load(params);
   });
-  function selectMetrics(tab) {
+  function selectMetrics(tab, refresh = true) {
     if (metrics === tab.dataset.metrics) return;
+    const differentData = metrics === 'scaling' || tab.dataset.metrics === 'scaling';
     output.replaceChildren();
     metrics = tab.dataset.metrics;
-    for (const button of tabs) {
-      const selected = button === tab;
-      button.setAttribute('aria-selected', String(selected));
-      button.tabIndex = selected ? 0 : -1;
-      document.getElementById(button.getAttribute('aria-controls')).hidden = !selected;
-    }
+    showStatsTab(tabs, tab);
     output = document.getElementById(tab.getAttribute('aria-controls'));
-    render();
+    if (duration) duration.closest('label').hidden = metrics !== 'scaling';
+    if (!refresh) return;
+    if (differentData) load();
+    else render();
   }
-  tabs.forEach((tab, index) => {
-    tab.addEventListener('click', () => selectMetrics(tab));
-    tab.addEventListener('keydown', event => {
-      const destinations = {
-        ArrowLeft: (index - 1 + tabs.length) % tabs.length,
-        ArrowRight: (index + 1) % tabs.length,
-        Home: 0,
-        End: tabs.length - 1,
-      };
-      const target = tabs[destinations[event.key]];
-      if (!target) return;
-      event.preventDefault();
-      selectMetrics(target);
-      target.focus();
-    });
-  });
+  bindStatsTabs(tabs, selectMetrics);
   search.addEventListener('input', () => render());
   hero?.addEventListener('change', updateHeroPicker);
   category?.addEventListener('change', () => render());
   tier?.addEventListener('change', () => render());
+  duration?.addEventListener('change', () => load());
   retry.addEventListener('click', () => load());
+  const initialScaling = tabs.find(tab => tab.dataset.metrics === 'scaling' && initial.get('tab') === 'scaling');
+  if (initialScaling) selectMetrics(initialScaling, false);
   return load;
 }
 
@@ -981,6 +985,13 @@ statViews.set('hero-stats', createStatsView('hero-stats', {
     ['lastHits', 'Avg. last hits', value => decimals.format(value)],
     ['denies', 'Avg. denies', value => decimals.format(value)],
     ['bossDamage', 'Avg. boss damage', roundedNumber],
+  ],
+  scaling: [
+    heroColumns[0],
+    ['matches', 'Scored matches', value => number.format(value)],
+    heroColumns[2],
+    ['wins', 'Wins', value => number.format(value)],
+    ['losses', 'Losses', value => number.format(value)],
   ],
 }));
 statViews.set('item-stats', createStatsView('item-stats', { overview: [

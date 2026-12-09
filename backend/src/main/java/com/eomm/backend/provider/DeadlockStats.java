@@ -110,6 +110,70 @@ public enum DeadlockStats {
         }
     }
 
+    public static String loadScaling(Filters filters, String duration, String cutoff) throws IOException {
+        int minutes = durationBand(duration);
+        Instant hour = Instant.now().truncatedTo(ChronoUnit.HOURS);
+        Instant through = scalingCutoff(cutoff, hour);
+        try {
+            var window = window(filters, through);
+            List<ScalingHero> rows = List.of();
+            if (window.from().isBefore(through)) {
+                var assets = get(HERO_ASSETS, hour);
+                var results = get("v1/analytics/hero-stats" + filters.query(window.from(), through)
+                        + durationQuery(minutes), hour);
+                rows = scalingRows(results.get(), catalog(assets.get()), filters.hero());
+            }
+            return JSON.writeValueAsString(new ScalingReport(window.from().toString(), through.toString(),
+                    window.patch(), rows.stream().mapToLong(ScalingHero::matches).sum(), rows));
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IOException(UNAVAILABLE, exception);
+        } catch (ExecutionException | IllegalArgumentException | DateTimeException exception) {
+            throw new IOException(UNAVAILABLE, exception);
+        }
+    }
+
+    private static Instant scalingCutoff(String value, Instant hour) {
+        if (value == null) return hour;
+        if (value.matches("[1-9][0-9]{0,11}")) {
+            long second = Long.parseLong(value);
+            if (second % 3600 == 0 && second <= hour.getEpochSecond()
+                    && second >= hour.minus(1, ChronoUnit.DAYS).getEpochSecond()) {
+                return Instant.ofEpochSecond(second);
+            }
+        }
+        throw new IllegalArgumentException("Open hero stats again to refresh the reporting window.");
+    }
+
+    static int durationBand(String value) {
+        if (value != null && value.matches("0|[1-9][0-9]?")) {
+            int minutes = Integer.parseInt(value);
+            if (minutes <= 60 && minutes % 5 == 0) return minutes;
+        }
+        throw new IllegalArgumentException("Choose a five-minute match length band from 0 to 60+.");
+    }
+
+    static String durationQuery(int minutes) {
+        int firstSecond = minutes * 60;
+        return "&min_duration_s=" + firstSecond + (minutes == 60 ? "" : "&max_duration_s=" + (firstSecond + 299));
+    }
+
+    static List<ScalingHero> scalingRows(ArrayNode stats, Map<Long, JsonNode> catalog, Integer hero) {
+        var rows = new ArrayList<ScalingHero>();
+        for (var row : stats) {
+            long id = count(row, "hero_id");
+            if (hero != null && id != hero) continue;
+            long wins = count(row, "wins");
+            long losses = count(row, "losses");
+            long matches = wins + losses;
+            if (matches == 0) continue;
+            var asset = catalog.get(id);
+            rows.add(new ScalingHero(id, name(asset, "Hero " + id), heroIcon(asset), matches, wins, losses,
+                    ratio(wins, matches)));
+        }
+        return rows;
+    }
+
     public static String loadHeroCatalog() throws IOException {
         try {
             var assets = get(HERO_ASSETS, Instant.now().truncatedTo(ChronoUnit.HOURS)).get();
@@ -310,6 +374,8 @@ public enum DeadlockStats {
     record Window(Instant from, Instant through, String patch) {}
 
     record Report(String from, String through, String patch, long appearances, List<HeroOption> heroes, List<?> rows) {}
+    record ScalingReport(String from, String through, String patch, long appearances, List<ScalingHero> rows) {}
+    record ScalingHero(long id, String name, String icon, long matches, long wins, long losses, Double winRate) {}
 
     record HeroOption(long id, String name, String icon) {}
 

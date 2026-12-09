@@ -72,15 +72,18 @@
           <button type="button" role="tab" id="hero-stats-overview-tab" aria-controls="hero-stats-overview" aria-selected="true" data-metrics="overview">Overview</button>
           <button type="button" role="tab" id="hero-stats-combat-tab" aria-controls="hero-stats-combat" aria-selected="false" tabindex="-1" data-metrics="combat">Combat</button>
           <button type="button" role="tab" id="hero-stats-economy-tab" aria-controls="hero-stats-economy" aria-selected="false" tabindex="-1" data-metrics="economy">Economy &amp; objectives</button>
+          <button type="button" role="tab" id="hero-stats-scaling-tab" aria-controls="hero-stats-scaling" aria-selected="false" tabindex="-1" data-metrics="scaling">Scaling</button>
         </div>
         <div class="stats-controls">
           <label>Search heroes <input class="stats-search" type="search" autocomplete="off"></label>
+          <label class="stats-duration-filter" hidden>Match length <select class="stats-duration"></select></label>
           <span class="stats-status muted small" role="status"></span>
           <button class="stats-retry" type="button" hidden>Retry</button>
         </div>
         <div class="stats-results" role="tabpanel" id="hero-stats-overview" aria-labelledby="hero-stats-overview-tab"></div>
         <div class="stats-results" role="tabpanel" id="hero-stats-combat" aria-labelledby="hero-stats-combat-tab" hidden></div>
         <div class="stats-results" role="tabpanel" id="hero-stats-economy" aria-labelledby="hero-stats-economy-tab" hidden></div>
+        <div class="stats-results" role="tabpanel" id="hero-stats-scaling" aria-labelledby="hero-stats-scaling-tab" hidden></div>
       </div>
       <details class="method stats-method">
         <summary>How hero stats are calculated</summary>

@@ -339,6 +339,14 @@ tbody tr:hover { background: var(--raised); }
 .stats-scope { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.4rem 1.2rem; }
 .stats-loading, #stats-detail-retry { margin-top: 1rem; }
 .stats-loading { padding: 1rem; text-align: center; }
+.stats-detail-tabs, .stats-scaling-panel { margin-top: 1rem; }
+.stats-scaling-panel > button { margin: 0 1rem 0.75rem; }
+.purchase-coverage { text-align: center; }
+.scaling-rate { display: inline-grid; grid-template-columns: minmax(2rem, 8rem) max-content; gap: 0.6rem; align-items: center; }
+.scaling-rate progress { min-width: 2rem; grid-column: 1; }
+.scaling-rate span { grid-column: 2; min-width: 3.3rem; }
+.scaling-selected { background: var(--raised); }
+.scaling-selected th { box-shadow: inset 2px 0 var(--accent); }
 #stats-detail-content { display: grid; gap: 1rem; margin-top: 1rem; }
 #stats-detail-content > .stats-method { margin-top: 0; }
 .stats-report { min-width: 0; }

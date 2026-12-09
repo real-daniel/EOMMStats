@@ -8,6 +8,10 @@ const scope = document.querySelector('#stats-detail-scope');
 const status = document.querySelector('#stats-detail-status');
 const retry = document.querySelector('#stats-detail-retry');
 const content = document.querySelector('#stats-detail-content');
+const detailTabs = document.querySelector('.stats-detail-tabs');
+const scalingStatus = document.querySelector('#hero-scaling-status');
+const scalingRetry = document.querySelector('#hero-scaling-retry');
+const scalingResults = document.querySelector('#hero-scaling-results');
 const back = document.querySelector('#stats-back');
 const windowNames = { '24h': 'Last 24 hours', '7d': 'Last 7 days', '14d': 'Last 14 days',
   '30d': 'Last 30 days', patch: 'Current patch' };
@@ -16,9 +20,22 @@ filters.delete('kind');
 filters.delete('id');
 const spikeCategories = [['weapon', 'Weapon'], ['vitality', 'Vitality'], ['spirit', 'Spirit']];
 let purchaseScan;
+let heroManifestRequest;
+let loadingDetails = false;
+let detailsReady = false;
+let loadingScaling = false;
+const durationResults = new Map();
 const listView = kind === 'item' ? 'item-stats' : 'hero-stats';
+const facts = [windowNames[params.get('window') ?? '7d'], rankRangeLabel(params)];
+filters.delete('tab');
+filters.delete('duration');
+const listingFilters = new URLSearchParams(filters);
+if (kind === 'hero' && params.get('tab') === 'scaling') {
+  listingFilters.set('tab', 'scaling');
+  if (scalingBands.includes(params.get('duration'))) listingFilters.set('duration', params.get('duration'));
+}
 back.textContent = kind === 'item' ? 'All item stats' : 'All hero stats';
-back.href = 'index.html' + (filters.size ? '?' + filters : '') + '#' + listView;
+back.href = 'index.html' + (listingFilters.size ? '?' + listingFilters : '') + '#' + listView;
 const navLink = document.querySelector(`[data-view="${listView}"]`);
 navLink.href = back.href;
 navLink.setAttribute('aria-current', 'location');
@@ -76,13 +93,7 @@ function purchaseCells(result) {
     purchaseTime(result.buyTime), result.netWorth == null ? '—' : roundedNumber(result.netWorth)];
 }
 
-function renderHero(detail, facts) {
-  const through = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-    .format(new Date(detail.through));
-  showProfile(detail.name, detail.icon, null, [...facts, detail.patch,
-    'Data through ' + through,
-    number.format(detail.appearances) + ' analyzed appearances']);
-
+function renderHero(detail) {
   const purchaseColumns = ['Item', 'Win rate', 'Matches', 'Avg. buy time', 'Avg. net worth'];
   const purchaseRows = buys => buys.map(row => [itemEntry(row.item), ...purchaseCells(row.result)]);
 
@@ -138,7 +149,8 @@ function renderHero(detail, facts) {
       + coverage + ' '
       + `Rows need at least ${detail.minimumMatches} matches and are ranked by the lower confidence bound of their win rate. `
       + 'Investment uses current shop prices and the items held at the first crossing.'));
-  content.append(lane.panel, first.panel, spikes.panel, notes);
+  content.append(element('p', number.format(detail.appearances) + ' analyzed appearances', 'small muted purchase-coverage'),
+    lane.panel, first.panel, spikes.panel, notes);
 }
 
 function renderItem(detail, facts) {
@@ -313,13 +325,26 @@ async function scanPurchasePages(scan) {
   return finishPurchaseScan(scan);
 }
 
-async function heroReport(facts) {
+function heroManifest() {
+  if (!heroManifestRequest) {
+    heroManifestRequest = fetchStats('stats-detail.json?' + params).then(detail => {
+      const through = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+        .format(new Date(detail.through));
+      showProfile(detail.name, detail.icon, null, [...facts, detail.patch, 'Data through ' + through]);
+      return detail;
+    }).catch(error => {
+      heroManifestRequest = null;
+      throw error;
+    });
+  }
+  return heroManifestRequest;
+}
+
+async function heroReport() {
   if (!purchaseScan) {
-    const detail = await fetchStats('stats-detail.json?' + params);
-    purchaseScan = startPurchaseScan(detail);
+    purchaseScan = startPurchaseScan(await heroManifest());
   }
   const { detail } = purchaseScan;
-  showProfile(detail.name, detail.icon, null, [...facts, detail.patch]);
   const key = 'hero-purchases-v2:' + params;
   try {
     const stored = JSON.parse(sessionStorage.getItem(key));
@@ -338,20 +363,79 @@ async function heroReport(facts) {
   return report;
 }
 
+function renderScaling() {
+  const rows = scalingBands.map(band => {
+    const stats = durationResults.get(band);
+    const rate = element('span', undefined, 'scaling-rate');
+    if (stats?.winRate != null) {
+      const bar = element('progress');
+      bar.max = 1;
+      bar.value = stats.winRate;
+      bar.setAttribute('aria-hidden', 'true');
+      rate.append(bar);
+    }
+    rate.append(element('span', stats === undefined ? 'Unavailable' : displayRate(stats?.winRate)));
+    return [durationLabel(band), rate, stats === undefined ? '—' : number.format(stats?.matches ?? 0)];
+  });
+  const table = reportTable('Win rate by match length', ['Match length', 'Win rate', 'Scored matches'], rows);
+  const selected = scalingBands.indexOf(params.get('duration'));
+  if (selected >= 0) table.querySelectorAll('tbody tr')[selected].classList.add('scaling-selected');
+  scalingResults.replaceChildren(table);
+}
+
+async function loadScaling() {
+  if (loadingScaling || durationResults.size === scalingBands.length) return;
+  loadingScaling = true;
+  scalingRetry.hidden = true;
+  message(scalingStatus, 'Loading win rates by match length…');
+  try {
+    const detail = await heroManifest();
+    const query = new URLSearchParams(filters);
+    query.set('hero', id);
+    query.set('cutoff', Date.parse(detail.through) / 1000);
+    const pending = scalingBands.filter(band => !durationResults.has(band));
+    async function nextDuration() {
+      while (pending.length) {
+        const band = pending.shift();
+        const bandQuery = new URLSearchParams(query);
+        bandQuery.set('duration', band);
+        try {
+          const report = await fetchStats('hero-scaling.json?' + bandQuery);
+          durationResults.set(band, report.rows[0] ?? null);
+        } catch {
+          // Keep successful bands available and retry missing results on demand.
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: 4 }, nextDuration));
+    renderScaling();
+    const incomplete = durationResults.size < scalingBands.length;
+    message(scalingStatus, incomplete ? 'Some match lengths are temporarily unavailable.' : '');
+    scalingRetry.hidden = !incomplete;
+  } catch (error) {
+    message(scalingStatus, error instanceof SyntaxError ? 'Scaling stats are temporarily unavailable.' : error.message);
+    scalingRetry.hidden = false;
+  } finally {
+    loadingScaling = false;
+  }
+}
+
 async function load() {
   const validKind = kind === 'hero' || kind === 'item';
   if (!validKind || !/^[1-9][0-9]{0,9}$/.test(id ?? '')) {
     message(status, 'Choose a hero or item from the stats list.');
     return;
   }
+  if (loadingDetails || detailsReady) return;
+  loadingDetails = true;
 
   message(status, kind === 'hero' ? 'Analyzing ranked purchases…' : 'Loading item stats…');
   retry.hidden = true;
   content.replaceChildren();
   try {
-    const facts = [windowNames[params.get('window') ?? '7d'], rankRangeLabel(params)];
-    if (kind === 'hero') renderHero(await heroReport(facts), facts);
+    if (kind === 'hero') renderHero(await heroReport());
     else renderItem(await fetchStats('stats-detail.json?' + params), facts);
+    detailsReady = true;
     message(status, '');
   } catch (error) {
     const reason = error instanceof SyntaxError ? 'Stats are temporarily unavailable.' : error.message;
@@ -359,8 +443,27 @@ async function load() {
     message(status, reason + progress);
     retry.textContent = purchaseScan ? 'Resume analysis' : 'Retry';
     retry.hidden = false;
+  } finally {
+    loadingDetails = false;
   }
 }
 
 retry.addEventListener('click', load);
-load();
+if (kind === 'hero' && /^[1-9][0-9]{0,2}$/.test(id ?? '')) {
+  const tabs = [...detailTabs.querySelectorAll('[role="tab"]')];
+  const [purchasesTab, scalingTab] = tabs;
+  const purchasePanel = document.getElementById(purchasesTab.getAttribute('aria-controls'));
+  purchasePanel.setAttribute('role', 'tabpanel');
+  purchasePanel.setAttribute('aria-labelledby', purchasesTab.id);
+  detailTabs.hidden = false;
+  function selectDetailTab(tab) {
+    showStatsTab(tabs, tab);
+    if (tab === scalingTab) loadScaling();
+    else load();
+  }
+  bindStatsTabs(tabs, selectDetailTab);
+  scalingRetry.addEventListener('click', loadScaling);
+  selectDetailTab(params.get('tab') === 'scaling' ? scalingTab : purchasesTab);
+} else {
+  load();
+}

@@ -25,6 +25,8 @@ let loadingDetails = false;
 let detailsReady = false;
 let loadingScaling = false;
 const durationResults = new Map();
+let scalingSelection = params.get('duration') ?? '30';
+let stopScalingChart;
 const listView = kind === 'item' ? 'item-stats' : 'hero-stats';
 const facts = [windowNames[params.get('window') ?? '7d'], rankRangeLabel(params)];
 filters.delete('tab');
@@ -363,24 +365,137 @@ async function heroReport() {
   return report;
 }
 
-function renderScaling() {
-  const rows = scalingBands.map(band => {
-    const stats = durationResults.get(band);
-    const rate = element('span', undefined, 'scaling-rate');
-    if (stats?.winRate != null) {
-      const bar = element('progress');
-      bar.max = 1;
-      bar.value = stats.winRate;
-      bar.setAttribute('aria-hidden', 'true');
-      rate.append(bar);
+function renderScalingChart(points) {
+  const chart = element('figure', undefined, 'scaling-chart');
+  const readout = element('figcaption', undefined, 'scaling-readout');
+  const plot = element('div', undefined, 'scaling-plot');
+  plot.setAttribute('role', 'group');
+  plot.setAttribute('aria-label', 'Win rate chart by match length');
+  const canvas = element('canvas');
+  canvas.setAttribute('aria-hidden', 'true');
+  plot.append(canvas);
+  chart.append(readout, plot, element('p', 'Match length (minutes)', 'scaling-axis-title small muted'));
+
+  const available = points.filter(point => point.stats?.winRate != null);
+  if (!available.length) return element('p', 'No scored matches to plot.', 'stats-empty muted');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return element('p', 'Chart unavailable. Match counts and win rates are below.', 'stats-empty muted');
+  const rates = available.map(point => point.stats.winRate);
+  const low = Math.min(0.4, ...rates);
+  const high = Math.max(0.6, ...rates);
+  const step = high - low > 0.35 ? 0.1 : 0.05;
+  const firstTick = Math.floor(low / step + 1e-8);
+  const lastTick = Math.ceil(high / step - 1e-8);
+  const minimum = firstTick * step;
+  const maximum = lastTick * step;
+  function draw() {
+    const { width, height } = plot.getBoundingClientRect();
+    if (!width || !height || !chart.isConnected) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const style = getComputedStyle(plot);
+    const left = 42;
+    const right = width - 22;
+    const top = 14;
+    const bottom = height - 29;
+    const x = index => left + (right - left) * index / (points.length - 1);
+    const y = rate => bottom - (bottom - top) * (rate - minimum) / (maximum - minimum);
+    const accent = style.getPropertyValue('--accent').trim();
+    ctx.font = `13px ${style.fontFamily}`;
+    ctx.fillStyle = style.color;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (let tick = firstTick; tick <= lastTick; tick++) {
+      const rate = tick * step;
+      const line = y(rate);
+      const midpoint = Math.round(rate * 100) === 50;
+      ctx.strokeStyle = style.getPropertyValue(midpoint ? '--comparison' : '--border').trim();
+      ctx.setLineDash(midpoint ? [4, 4] : []);
+      ctx.beginPath();
+      ctx.moveTo(left, line);
+      ctx.lineTo(right, line);
+      ctx.stroke();
+      ctx.fillText(`${Math.round(rate * 100)}%`, left - 8, line);
     }
-    rate.append(element('span', stats === undefined ? 'Unavailable' : displayRate(stats?.winRate)));
-    return [durationLabel(band), rate, stats === undefined ? '—' : number.format(stats?.matches ?? 0)];
-  });
+    ctx.setLineDash([]);
+    ctx.textAlign = 'center';
+    const labelInterval = width < 440 ? 3 : width < 780 ? 2 : 1;
+    for (let i = 0; i < points.length; i += labelInterval) {
+      ctx.fillText(durationLabel(points[i].band).replace(' min', ''), x(i), bottom + 17);
+    }
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    let connected = false;
+    ctx.beginPath();
+    for (const [index, point] of points.entries()) {
+      if (!point.control) {
+        connected = false;
+        continue;
+      }
+      const position = [x(index), y(point.stats.winRate)];
+      if (connected) ctx.lineTo(...position);
+      else ctx.moveTo(...position);
+      connected = true;
+      point.control.style.left = position[0] + 'px';
+      point.control.style.top = position[1] + 'px';
+    }
+    ctx.stroke();
+  }
+
+  function select(point) {
+    scalingSelection = point.band;
+    for (const other of available) {
+      const selected = other === point;
+      other.control.setAttribute('aria-pressed', String(selected));
+      other.control.tabIndex = selected ? 0 : -1;
+    }
+    readout.replaceChildren(
+      element('strong', durationLabel(point.band)),
+      element('span', `${displayRate(point.stats.winRate)} win rate`, 'scaling-readout-rate'),
+      element('span', `${number.format(point.stats.matches)} scored matches`, 'muted'),
+    );
+  }
+
+  for (const [index, point] of available.entries()) {
+    const control = element('button', undefined, 'scaling-point');
+    point.control = control;
+    control.type = 'button';
+    control.setAttribute('aria-label', `${durationLabel(point.band)}, ${displayRate(point.stats.winRate)} win rate, ${number.format(point.stats.matches)} scored matches`);
+    control.addEventListener('pointerenter', () => select(point));
+    control.addEventListener('focus', () => select(point));
+    control.addEventListener('click', () => select(point));
+    control.addEventListener('keydown', event => {
+      const indices = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: available.length - 1 };
+      if (!(event.key in indices)) return;
+      event.preventDefault();
+      available[indices[event.key]]?.control.focus();
+    });
+    plot.append(control);
+  }
+  select(available.find(point => point.band === scalingSelection) ?? available[0]);
+  const observer = new ResizeObserver(draw);
+  observer.observe(plot);
+  document.fonts.ready.then(draw);
+  stopScalingChart = () => observer.disconnect();
+  return chart;
+}
+
+function renderScaling() {
+  stopScalingChart?.();
+  const wasOpen = scalingResults.querySelector('.scaling-data')?.open;
+  const points = scalingBands.map(band => ({ band, stats: durationResults.get(band) }));
+  const rows = points.map(({ band, stats }) => [
+    durationLabel(band),
+    stats === undefined ? 'Unavailable' : displayRate(stats?.winRate),
+    stats === undefined ? '—' : number.format(stats?.matches ?? 0),
+  ]);
   const table = reportTable('Win rate by match length', ['Match length', 'Win rate', 'Scored matches'], rows);
-  const selected = scalingBands.indexOf(params.get('duration'));
-  if (selected >= 0) table.querySelectorAll('tbody tr')[selected].classList.add('scaling-selected');
-  scalingResults.replaceChildren(table);
+  const details = element('details', undefined, 'scaling-data');
+  details.open = Boolean(wasOpen);
+  details.append(element('summary', 'View match counts and win rates'), table);
+  scalingResults.replaceChildren(renderScalingChart(points), details);
 }
 
 async function loadScaling() {

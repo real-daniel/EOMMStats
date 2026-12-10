@@ -274,8 +274,7 @@ async function fetchStats(url) {
   throw error;
 }
 
-async function fetchPurchasePage(query) {
-  const url = 'hero-purchases.json?' + query;
+async function fetchStatsWithRetry(url) {
   try {
     return await fetchStats(url);
   } catch (error) {
@@ -307,7 +306,7 @@ async function scanPurchasePages(scan) {
           query.set('day', day.day);
           query.set('shopVersion', scan.detail.shopVersion);
           if (day.after != null) query.set('after', day.after);
-          const page = await fetchPurchasePage(query);
+          const page = await fetchStatsWithRetry('hero-purchases.json?' + query);
           mergePurchasePage(scan, page);
           day.after = page.next;
           day.done = page.next == null;
@@ -508,21 +507,22 @@ async function loadScaling() {
     const query = new URLSearchParams(filters);
     query.set('hero', id);
     query.set('cutoff', Date.parse(detail.through) / 1000);
-    const pending = scalingBands.filter(band => !durationResults.has(band));
+    const pending = [scalingSelection, ...scalingBands.filter(band => band !== scalingSelection)]
+      .filter(band => scalingBands.includes(band) && !durationResults.has(band));
     async function nextDuration() {
       while (pending.length) {
         const band = pending.shift();
         const bandQuery = new URLSearchParams(query);
         bandQuery.set('duration', band);
         try {
-          const report = await fetchStats('hero-scaling.json?' + bandQuery);
+          const report = await fetchStatsWithRetry('hero-scaling.json?' + bandQuery);
           durationResults.set(band, report.rows[0] ?? null);
         } catch {
           // Keep successful bands available and retry missing results on demand.
         }
       }
     }
-    await Promise.all(Array.from({ length: 4 }, nextDuration));
+    await Promise.all(Array.from({ length: 2 }, nextDuration));
     renderScaling();
     const incomplete = durationResults.size < scalingBands.length;
     message(scalingStatus, incomplete ? 'Some match lengths are temporarily unavailable.' : '');

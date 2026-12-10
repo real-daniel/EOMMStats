@@ -198,6 +198,25 @@ tbody tr:hover { background: var(--raised); }
 .lookup-form { max-width: 45rem; margin-inline: auto; padding: 1rem 1.15rem; }
 .lookup-form label { display: block; margin-bottom: 0.4rem; }
 .lookup-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.65rem; }
+.player-search-results { margin-top: 1rem; }
+.player-search-results ul { display: grid; gap: 0.4rem; margin: 0.65rem 0; padding: 0; list-style: none; }
+.player-search-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.75rem;
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  text-align: left;
+  font-weight: 400;
+}
+.player-search-choice:hover { background: var(--raised); border-color: var(--accent); }
+.player-search-choice img { border-radius: 4px; background: var(--raised); object-fit: cover; }
+.player-search-identity { display: grid; flex: 1 1 7.5rem; min-width: 0; overflow-wrap: anywhere; }
+.player-search-custom { min-height: auto; padding: 0.25rem 0; color: var(--accent); background: transparent; text-decoration: underline; }
+.player-search-custom:hover { background: transparent; color: var(--text); }
 .hint, .lookup-status { margin-top: 0.6rem; font-size: 0.8125rem; }
 .history-controls { display: flex; justify-content: space-between; align-items: center; gap: 0.7rem; flex-wrap: wrap; border-radius: 4px 4px 0 0; padding: 0.6rem 0.8rem; }
 .history-filters { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }

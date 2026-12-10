@@ -5,6 +5,7 @@ import com.eomm.backend.collect.HeroPurchaseWorker;
 import com.eomm.backend.provider.DeadlockItemDetails;
 import com.eomm.backend.provider.DeadlockStats;
 import com.eomm.backend.provider.HeroPurchaseArchive;
+import com.eomm.backend.provider.PlayerNameSearch;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpExchange;
@@ -63,11 +64,25 @@ public final class PlayerLookupApp {
                 case "/lookup.js" -> serve(exchange, "lookup.js", "text/javascript; charset=utf-8");
                 case "/stats-ui.js", "/stats-page.js" -> serve(exchange, path.substring(1), "text/javascript; charset=utf-8");
                 case "/benchmark.json", "/rolling-benchmarks.json" -> serveBenchmark(exchange, benchmarkFile);
+                case "/player-search.json" -> servePlayerSearch(exchange);
                 case "/hero-stats.json", "/item-stats.json", "/hero-catalog.json", "/stats-detail.json", "/hero-purchases.json",
                      "/hero-scaling.json" ->
                         serveStats(exchange, path);
                 default -> error(exchange, 404, "Page not found");
             }
+        }
+    }
+
+    private static void servePlayerSearch(HttpExchange exchange) throws IOException {
+        if (!methodAllowed(exchange, "GET")) return;
+        try {
+            var query = statsQuery(exchange.getRequestURI().getRawQuery());
+            var body = PlayerNameSearch.load(query.get("q"));
+            send(exchange, 200, "application/json; charset=utf-8", body.getBytes(StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException exception) {
+            error(exchange, 400, exception.getMessage());
+        } catch (IOException exception) {
+            error(exchange, 502, PlayerNameSearch.UNAVAILABLE);
         }
     }
 

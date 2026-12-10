@@ -243,15 +243,20 @@
       <section aria-labelledby="page-title">
         <div class="page-heading"><h1 id="page-title">Player lookup</h1></div>
         <form id="lookup-form" class="surface lookup-form">
-          <label for="steam-id">Steam profile or ID</label>
+          <label for="steam-id">Steam display name, profile URL, or ID</label>
           <div class="lookup-controls">
-            <input id="steam-id" name="steamId" type="text" placeholder="steamcommunity.com/id/yourname" required
+            <input id="steam-id" name="steamId" type="text" required
                    maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="id-help">
-            <button type="submit">Look up player</button>
+            <button type="submit">Find player</button>
           </div>
-          <p id="id-help" class="hint">Accepts a Steam profile URL, custom name, or numeric Steam ID.</p>
+          <p id="id-help" class="hint">Search by Steam display name or go directly to a profile with a URL or numeric Steam ID.</p>
           <p id="lookup-status" class="lookup-status" role="status" hidden></p>
           <p id="lookup-error" class="lookup-status error" role="alert" hidden></p>
+          <section id="player-search-results" class="player-search-results" aria-labelledby="player-search-heading" hidden>
+            <h2 id="player-search-heading" tabindex="-1">Matching players</h2>
+            <ul id="player-search-list"></ul>
+            <button id="player-search-custom" class="player-search-custom" type="button" hidden>Use as a Steam custom profile name</button>
+          </section>
         </form>
       </section>
 

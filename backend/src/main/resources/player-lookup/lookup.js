@@ -5,6 +5,12 @@ const input = document.querySelector('#steam-id');
 const button = form.querySelector('button');
 const status = document.querySelector('#lookup-status');
 const error = document.querySelector('#lookup-error');
+const playerSearchResults = document.querySelector('#player-search-results');
+const playerSearchHeading = document.querySelector('#player-search-heading');
+const playerSearchList = document.querySelector('#player-search-list');
+const playerSearchCustom = document.querySelector('#player-search-custom');
+let lookupRequest;
+let customProfile;
 const results = document.querySelector('#results');
 const queueResults = document.querySelector('#queue-results');
 const matchRows = document.querySelector('#match-rows');
@@ -148,7 +154,7 @@ function benchmarkSeries(groups) {
   return series;
 }
 
-function showLookup({ history, streakOutcomes, season, matchDisplay }) {
+function showLookup({ history, streakOutcomes, season, matchDisplay }, displayName) {
   if (history.matches.length === 0) {
     message(status, `No observed matches in ${season.name} for Steam account ${history.player.playerId}.`);
     return;
@@ -175,7 +181,8 @@ function showLookup({ history, streakOutcomes, season, matchDisplay }) {
   queueResults.replaceChildren(...cards);
   renderHistory();
   const started = sampleDate.format(season.startEpochSeconds * 1000);
-  sampleDetails.textContent = `${season.name} · Since ${started} · Steam account ${lookupAccount}`;
+  sampleDetails.textContent = [displayName, season.name, `Since ${started}`, `Steam account ${lookupAccount}`]
+    .filter(Boolean).join(' · ');
   results.hidden = false;
   message(status, `Loaded ${number.format(history.matches.length)} observed matches in ${season.name}.`);
   if (lookupMatches.some(match => match.heroId != null)) loadLookupHeroes();
@@ -997,39 +1004,114 @@ statViews.set('item-stats', createStatsView('item-stats', { overview: [
 window.addEventListener('hashchange', selectView);
 selectView();
 
-form.addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const steamId = input.value.trim();
+function directPlayerInput(value) {
+  return /^(?:[0-9]+|\[U:1:[0-9]+])$/.test(value) || /^(?:https?:\/\/|steamcommunity\.com\/)/i.test(value);
+}
+
+function showPlayerMatches(matches, customName) {
+  customProfile = customName;
+  playerSearchCustom.hidden = !customName;
+  playerSearchHeading.textContent = matches.length ? 'Matching players' : 'Steam custom profile';
+  playerSearchList.replaceChildren(...matches.map(match => {
+    const row = element('li');
+    const choice = element('button', undefined, 'player-search-choice');
+    choice.type = 'button';
+    if (match.avatar) {
+      const avatar = element('img');
+      avatar.src = match.avatar;
+      avatar.alt = '';
+      avatar.width = 40;
+      avatar.height = 40;
+      avatar.referrerPolicy = 'no-referrer';
+      choice.append(avatar);
+    }
+    const info = element('span', undefined, 'player-search-identity');
+    info.append(element('strong', match.displayName), element('span', `Steam account ${match.accountId}`, 'small muted'));
+    choice.append(info, element('span', `${number.format(match.recentMatches)} matches in the last 30 days`, 'small muted'));
+    choice.addEventListener('click', () => findPlayer(String(match.accountId), match.displayName, true));
+    row.append(choice);
+    return row;
+  }));
+  playerSearchResults.hidden = false;
+  playerSearchHeading.focus();
+}
+
+async function loadPlayer(steamId, displayName, signal) {
+  button.textContent = 'Looking up…';
+  message(status, 'Loading Deadlock season history…');
+  const response = await fetch('player-lookup', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ steamId }), signal,
+  });
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error ?? 'Unable to look up this player.');
+  if (!signal.aborted) showLookup(payload, displayName);
+}
+
+async function findPlayer(query, displayName, direct = directPlayerInput(query)) {
+  lookupRequest?.abort();
   detailRequest?.abort();
   playerMatchDetail.hidden = true;
-  message(error, '');
+  playerSearchResults.hidden = true;
   results.hidden = true;
-  if (!steamId) {
+  message(error, '');
+  if (!query) {
     message(status, '');
-    message(error, 'Enter a Steam profile URL, custom name, or Steam ID.');
+    message(error, 'Enter a Steam display name, profile URL, or Steam ID.');
     input.focus();
     return;
   }
 
+  const current = new AbortController();
+  lookupRequest = current;
   button.disabled = true;
-  button.textContent = 'Looking up…';
-  message(status, 'Loading Deadlock season history…');
   try {
-    const response = await fetch('player-lookup', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ steamId }),
-    });
-    const payload = await response.json();
-    if (!response.ok) {
-      message(status, '');
-      message(error, payload.error ?? 'Unable to look up this player.');
+    if (direct) {
+      await loadPlayer(query, displayName, current.signal);
       return;
     }
-    showLookup(payload);
-  } catch {
-    message(status, '');
-    message(error, 'Could not reach the lookup service. Try again in a moment.');
+
+    button.textContent = 'Searching…';
+    message(status, 'Searching Steam display names…');
+    const response = await fetch('player-search.json?' + new URLSearchParams({ q: query }), { signal: current.signal });
+    const matches = await response.json();
+    if (current.signal.aborted) return;
+    const custom = /^[a-zA-Z0-9_-]{1,64}$/.test(query) ? query : null;
+    if (!response.ok) {
+      if (custom) showPlayerMatches([], custom);
+      throw new Error(matches.error ?? 'Display name search is temporarily unavailable.');
+    }
+    if (matches.length) {
+      message(status, '');
+      showPlayerMatches(matches, custom);
+    } else if (custom) {
+      await loadPlayer(custom, null, current.signal);
+    } else {
+      message(status, 'No matching players found.');
+    }
+  } catch (failure) {
+    if (!current.signal.aborted) {
+      message(status, '');
+      message(error, failure instanceof SyntaxError || failure instanceof TypeError
+        ? 'Could not reach the lookup service. Try again in a moment.' : failure.message);
+    }
   } finally {
-    button.disabled = false;
-    button.textContent = 'Look up player';
+    if (lookupRequest === current) {
+      lookupRequest = null;
+      button.disabled = false;
+      button.textContent = 'Find player';
+    }
+  }
+}
+
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  findPlayer(input.value.trim());
+});
+playerSearchCustom.addEventListener('click', () => findPlayer(customProfile, null, true));
+input.addEventListener('input', () => {
+  playerSearchResults.hidden = true;
+  if (lookupRequest) {
+    lookupRequest.abort();
+    message(status, '');
   }
 });

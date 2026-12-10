@@ -4,6 +4,7 @@ import com.eomm.backend.collect.HeroPurchaseWorker;
 import com.eomm.backend.provider.DeadlockItemDetails;
 import com.eomm.backend.provider.DeadlockStats;
 import com.eomm.backend.provider.HeroPurchaseArchive;
+import com.eomm.backend.provider.PlayerNameSearch;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.io.IOException;
@@ -25,7 +26,8 @@ final class PlayerLookupPreview {
     private static final String CSP =
             "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; img-src 'self' "
                     + DeadlockStats.IMAGE_SOURCE
-                    + " https://cdn.akamai.steamstatic.com/apps/deadlock/images/react/cityneversleeps/fairfax_plaza_01.jpg;"
+                    + " https://cdn.akamai.steamstatic.com/apps/deadlock/images/react/cityneversleeps/fairfax_plaza_01.jpg"
+                    + " https://avatars.steamstatic.com https://avatars.akamai.steamstatic.com https://avatars.cloudflare.steamstatic.com;"
                     + " font-src 'self' https://fonts.gstatic.com/s/comicneue/";
 
     private final byte[] authDigest;
@@ -59,6 +61,14 @@ final class PlayerLookupPreview {
         }
         if ("rolling-benchmarks.json".equals(filename)) {
             return PublishedBenchmark.loadRolling();
+        }
+        if ("player-search.json".equals(filename)) {
+            var headers = Map.of("content-type", "application/json; charset=utf-8", "cache-control", "no-store");
+            try {
+                return new AnalysisApiHandler.Response(200, headers, PlayerNameSearch.load(query.path("q").asText(null)));
+            } catch (IOException exception) {
+                return new AnalysisApiHandler.Response(502, headers, "{\"error\":\"" + PlayerNameSearch.UNAVAILABLE + "\"}");
+            }
         }
         if ("hero-stats.json".equals(filename) || "item-stats.json".equals(filename)
                 || "hero-catalog.json".equals(filename) || "stats-detail.json".equals(filename)

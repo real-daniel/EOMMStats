@@ -62,7 +62,7 @@ final class PlayerLookupPreview {
         }
         if ("hero-stats.json".equals(filename) || "item-stats.json".equals(filename)
                 || "hero-catalog.json".equals(filename) || "stats-detail.json".equals(filename)
-                || "hero-purchases.json".equals(filename)) {
+                || "hero-purchases.json".equals(filename) || "hero-scaling.json".equals(filename)) {
             var headers = Map.of("content-type", "application/json; charset=utf-8", "cache-control", "no-store");
             try {
                 if ("hero-catalog.json".equals(filename)) {
@@ -71,6 +71,10 @@ final class PlayerLookupPreview {
                 var filters = DeadlockStats.Filters.parse(query.path("window").asText(null),
                         query.path("minRank").asText(null), query.path("maxRank").asText(null),
                         query.path("hero").asText(null));
+                if ("hero-scaling.json".equals(filename)) {
+                    return new AnalysisApiHandler.Response(200, headers, DeadlockStats.loadScaling(filters,
+                            query.path("duration").asText(null), query.path("cutoff").asText(null)));
+                }
                 if ("stats-detail.json".equals(filename)) {
                     return new AnalysisApiHandler.Response(200, headers, DeadlockItemDetails.load(purchases, filters,
                             query.path("kind").asText(null), query.path("id").asText(null)));

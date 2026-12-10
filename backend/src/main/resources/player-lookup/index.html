@@ -76,7 +76,11 @@
         </div>
         <div class="stats-controls">
           <label>Search heroes <input class="stats-search" type="search" autocomplete="off"></label>
-          <label class="stats-duration-filter" hidden>Match length <select class="stats-duration"></select></label>
+          <div class="stats-duration-filter" hidden>
+            <div class="stats-duration-heading"><label for="stats-duration">Match length</label><output for="stats-duration"></output></div>
+            <input class="stats-duration" id="stats-duration" type="range" min="0" max="60" step="5" value="30">
+            <div class="stats-duration-ends muted small" aria-hidden="true"><span>0–5 min</span><span>60+ min</span></div>
+          </div>
           <span class="stats-status muted small" role="status"></span>
           <button class="stats-retry" type="button" hidden>Retry</button>
         </div>

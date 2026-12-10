@@ -446,9 +446,16 @@ function createStatsView(view, columnGroups) {
   const category = panel.querySelector('.stats-category');
   const tier = panel.querySelector('.stats-tier');
   const duration = panel.querySelector('.stats-duration');
+  const durationFilter = duration?.closest('.stats-duration-filter');
+  function showDuration() {
+    const label = durationLabel(duration.value);
+    durationFilter.querySelector('output').value = label;
+    duration.setAttribute('aria-valuetext', label);
+  }
   if (duration) {
-    duration.replaceChildren(...scalingBands.map(band => new Option(durationLabel(band), band)));
     duration.value = scalingBands.includes(initial.get('duration')) ? initial.get('duration') : '30';
+    showDuration();
+    duration.addEventListener('input', showDuration);
   }
   const tabs = [...panel.querySelectorAll('[role="tab"]')];
   const statsStatus = panel.querySelector('.stats-status');
@@ -602,7 +609,7 @@ function createStatsView(view, columnGroups) {
     metrics = tab.dataset.metrics;
     showStatsTab(tabs, tab);
     output = document.getElementById(tab.getAttribute('aria-controls'));
-    if (duration) duration.closest('label').hidden = metrics !== 'scaling';
+    if (durationFilter) durationFilter.hidden = metrics !== 'scaling';
     if (!refresh) return;
     if (differentData) load();
     else render();

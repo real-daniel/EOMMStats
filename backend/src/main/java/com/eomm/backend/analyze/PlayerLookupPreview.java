@@ -106,8 +106,9 @@ final class PlayerLookupPreview {
         if (contentType != null) {
             try (var resource = PlayerLookupPreview.class.getResourceAsStream("/player-lookup/" + filename)) {
                 if (resource != null) {
+                    String cacheControl = filename.endsWith(".html") ? "no-store" : "private, max-age=300";
                     return new AnalysisApiHandler.Response(200, Map.of(
-                            "content-type", contentType, "cache-control", "no-store",
+                            "content-type", contentType, "cache-control", cacheControl,
                             "content-security-policy", CSP, "x-content-type-options", "nosniff"),
                             new String(resource.readAllBytes(), StandardCharsets.UTF_8));
                 }

@@ -328,7 +328,7 @@ async function scanPurchasePages(scan) {
 
 function heroManifest() {
   if (!heroManifestRequest) {
-    heroManifestRequest = fetchStats('stats-detail.json?' + params).then(detail => {
+    heroManifestRequest = fetchStatsWithRetry('stats-detail.json?' + params).then(detail => {
       const through = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
         .format(new Date(detail.through));
       showProfile(detail.name, detail.icon, null, [...facts, detail.patch, 'Data through ' + through]);

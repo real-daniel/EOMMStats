@@ -41,9 +41,21 @@
       <h1 id="stats-detail-title">Stats details</h1>
       <div id="stats-detail-scope" class="stats-scope muted small"></div>
     </header>
-    <p id="stats-detail-status" class="surface stats-loading" role="status">Loading stats…</p>
-    <button type="button" id="stats-detail-retry" hidden>Retry</button>
-    <div id="stats-detail-content"></div>
+    <div class="surface stats-tabs stats-detail-tabs" role="tablist" aria-label="Hero details" hidden>
+      <button type="button" id="hero-purchases-tab" role="tab" aria-controls="hero-purchases-panel" aria-selected="true">Purchases</button>
+      <button type="button" id="hero-scaling-tab" role="tab" aria-controls="hero-scaling-panel" aria-selected="false" tabindex="-1">Scaling</button>
+    </div>
+    <div id="hero-purchases-panel">
+      <p id="stats-detail-status" class="surface stats-loading" role="status">Loading stats…</p>
+      <button type="button" id="stats-detail-retry" hidden>Retry</button>
+      <div id="stats-detail-content"></div>
+    </div>
+    <section id="hero-scaling-panel" class="surface stats-scaling-panel" role="tabpanel" aria-labelledby="hero-scaling-tab" hidden>
+      <div class="stats-report-head"><h2>Win rate by match length</h2></div>
+      <p id="hero-scaling-status" class="stats-empty muted" role="status"></p>
+      <button type="button" id="hero-scaling-retry" hidden>Retry</button>
+      <div id="hero-scaling-results" class="stats-report-results"></div>
+    </section>
     <footer class="small muted"><a href="https://api.deadlock-api.com/docs/">Deadlock API</a> · <a href="https://www.playdeadlock.com/cityneversleeps/">Background art by Valve</a></footer>
   </main>
 </body>

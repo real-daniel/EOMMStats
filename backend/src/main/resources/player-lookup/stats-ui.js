@@ -5,6 +5,39 @@ const number = new Intl.NumberFormat();
 const lobbyRanks = ['Initiate', 'Seeker', 'Acolyte', 'Sentinel', 'Mystic', 'Ritualist',
   'Emissary', 'Oracle', 'Phantom', 'Ascendant', 'Eternus'];
 const assetSource = 'https://assets-bucket.deadlock-api.com/assets-api-res/';
+const scalingBands = Array.from({ length: 13 }, (_, index) => String(index * 5));
+
+function durationLabel(band) {
+  return band === '60' ? '60+ min' : `${band}–${Number(band) + 5} min`;
+}
+
+function showStatsTab(tabs, selected) {
+  for (const button of tabs) {
+    const active = button === selected;
+    button.setAttribute('aria-selected', String(active));
+    button.tabIndex = active ? 0 : -1;
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !active;
+  }
+}
+
+function bindStatsTabs(tabs, select) {
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => select(tab));
+    tab.addEventListener('keydown', event => {
+      const destinations = {
+        ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1,
+      };
+      const target = tabs[destinations[event.key]];
+      if (!target) return;
+      event.preventDefault();
+      select(target);
+      target.focus();
+    });
+  });
+}
 
 
 function element(tag, text, className) {

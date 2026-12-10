@@ -65,7 +65,8 @@ public final class PlayerLookupApp {
                 case "/stats-ui.js", "/stats-page.js" -> serve(exchange, path.substring(1), "text/javascript; charset=utf-8");
                 case "/benchmark.json", "/rolling-benchmarks.json" -> serveBenchmark(exchange, benchmarkFile);
                 case "/player-search.json" -> servePlayerSearch(exchange);
-                case "/hero-stats.json", "/item-stats.json", "/hero-catalog.json", "/stats-detail.json", "/hero-purchases.json" ->
+                case "/hero-stats.json", "/item-stats.json", "/hero-catalog.json", "/stats-detail.json", "/hero-purchases.json",
+                     "/hero-scaling.json" ->
                         serveStats(exchange, path);
                 default -> error(exchange, 404, "Page not found");
             }
@@ -99,6 +100,8 @@ public final class PlayerLookupApp {
                         query.get("maxRank"), query.get("hero"));
                 if ("/stats-detail.json".equals(path)) {
                     body = DeadlockItemDetails.load(purchases, filters, query.get("kind"), query.get("id"));
+                } else if ("/hero-scaling.json".equals(path)) {
+                    body = DeadlockStats.loadScaling(filters, query.get("duration"), query.get("cutoff"));
                 } else if ("/hero-purchases.json".equals(path)) {
                     body = DeadlockItemDetails.loadPurchases(purchases, filters, query.get("id"), query.get("cutoff"),
                             query.get("day"), query.get("after"), query.get("shopVersion"));
